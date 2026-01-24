@@ -57,20 +57,22 @@ select case (fixdynamics_type)
 
  case(2)
 
-  ! rectangular cell (rotation along horizontal axes
+  ! rectangular cells (rotation along horizontal axes
 
+  top = 15000. ! height of cloud top
+  w_max = 10.
   pi = acos(-1.)
 
   call task_rank_to_index(rank,it,jt)
 
   xc = dx*(nx_gl/2+1) ! center's x
-  zc = zi(nz)/2. ! center's z
+  zc = top/2. ! center's z
   psi = 0.
   do k=1,nzm+1
     if(zi(k).le.top) then
      do i=1,nx+1
        x = dx*(i+it-1)
-       psi(i,k) = cos(pi/2.*(x-xc)/xc)*cos(pi/2.*(zi(k)-zc)/zc)*1.e5/5.
+       psi(i,k) = sin(pi*(x-xc)/xc)*cos(pi/2.*(zi(k)-zc)/zc)
      end do
     end if
   end do
@@ -84,7 +86,13 @@ select case (fixdynamics_type)
   end do
   w(:,:,nz) = 0.
   v(:,:,:) = 0.
-
+  buf(1) = maxval(w(1:nx,1:ny,1:nzm))
+  if(dompi) then
+   buf1(1) = buf(1)
+   call task_max_real(buf1,buf,1)
+  end if
+  w(:,:,:) = w(:,:,:)*w_max/buf(1)
+  u(:,:,:) = u(:,:,:)*w_max/buf(1)
 
 
 end select

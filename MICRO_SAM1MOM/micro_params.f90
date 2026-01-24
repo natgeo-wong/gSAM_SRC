@@ -13,14 +13,14 @@ real, parameter :: rhos = 100.  ! Density of snow, kg/m3
 real, parameter :: rhog = 400.  ! Density of graupel, kg/m3
 !real, parameter :: rhog = 917.  ! hail - Lin 1983    
 
-! Temperatures limits for various hydrometeors
+! Default temperatures limits for various hydrometeors (changed by namelist MICRO_SAM1MOM)
 
-real, parameter :: tbgmin = 253.16    ! Minimum temperature for cloud water., K
-real, parameter :: tbgmax = 273.16    ! Maximum temperature for cloud ice, K
-real, parameter :: tprmin = 268.16    ! Minimum temperature for rain, K
-real, parameter :: tprmax = 283.16    ! Maximum temperature for snow+graupel, K
-real, parameter :: tgrmin = 223.16    ! Minimum temperature for snow, K
-real, parameter :: tgrmax = 283.16    ! Maximum temperature for graupel, K
+real :: tbgmin = 253.16    ! Minimum temperature for cloud water., K
+real :: tbgmax = 273.16    ! Maximum temperature for cloud ice, K
+real :: tprmin = 268.16    ! Minimum temperature for rain, K
+real :: tprmax = 283.16    ! Maximum temperature for snow+graupel, K
+real :: tgrmin = 223.16    ! Minimum temperature for graupel, K
+real :: tgrmax = 283.16    ! Maximum temperature for graupel, K
 
 ! Terminal velocity coefficients
 
@@ -39,9 +39,13 @@ logical:: doKKauto = .false. ! switch to use KK (2000) autoconversion formula
 logical :: do_scale_dependence_of_autoconv = .false. ! make resolution-dependent autoconversion rate
 logical:: donomicro = .false. ! supress cloud microphysics 
 logical:: dowarmcloud = .false. ! if true, no ice microphysics 
+logical:: donograupel = .false. ! if true, no graupel in microphysics 
 logical:: doeiscld = .false.    ! set shallow cloud fraction for radiation based on EIS
 logical:: docloudfall = .false. ! compute sedimentation of cloud wat
 logical:: dovticeifs = .false. ! use constant ice terminal velocity similar to IFS
+logical:: do_dependence_N0r_on_rainrate = .false.  ! change intersept parameter N0 for rain
+                                                   ! depending on local rain - MK 2025
+logical:: doprecipdiss = .false.    ! add dissipative heating due to precipitation - MK 2005
 
 real:: auto_fudge=1.0 !  fudge factor to change autoconversion in KK &
                       !  (need do_scale_dependence_of_autoconv = .false.)
@@ -90,6 +94,7 @@ real accrsc(nzm),accrsi(nzm),accrrc(nzm)
 real accrgc(nzm),accrgi(nzm)
 real evaps1(nx,ny,nzm),evaps2(nx,ny,nzm),evapr1(nx,ny,nzm),evapr2(nx,ny,nzm)
 real evapg1(nx,ny,nzm),evapg2(nx,ny,nzm)
+real:: nzeror_factor(nx,ny,nzm) = 1. ! intersept parameter adjustment factor - MK 2025
             
 real a_bg, a_pr, a_gr 
 

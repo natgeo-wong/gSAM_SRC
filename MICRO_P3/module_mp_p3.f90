@@ -22,8 +22,8 @@
 !    Jason Milbrandt (jason.milbrandt@canada.ca)                                           !
 !__________________________________________________________________________________________!
 !                                                                                          !
-! Version:       3.1.4                                                                     !
-! Last updated:  2018-10-09                                                                !
+! Version:       3.1.14                                                                    !
+! Last updated:  2020-01-30                                                                !
 !__________________________________________________________________________________________!
 
  MODULE MODULE_MP_P3
@@ -38,16 +38,15 @@ use params, only: cp_SAM => cp, &
      lfus_SAM => lfus
 use grid, only: masterproc, dompi,nstep,rank
 !bloss/SAM end
-
  implicit none
 
  private
  public  :: mp_p3_wrapper_wrf,mp_p3_wrapper_wrf_2cat,mp_p3_wrapper_gem,p3_main,polysvp1,p3_init
- public deltax
 
  integer, parameter :: STATUS_ERROR  = -1
  integer, parameter :: STATUS_OK     = 0
  integer, save      :: global_status = STATUS_OK
+ integer :: itmp(1) !bloss: for clean MPI broadcast
 
 ! ice microphysics lookup table array dimensions
  integer, parameter :: isize        = 50
@@ -56,13 +55,15 @@ use grid, only: masterproc, dompi,nstep,rank
  integer, parameter :: densize      =  5
  integer, parameter :: rimsize      =  4
  integer, parameter :: rcollsize    = 30
- integer, parameter :: tabsize      = 12  ! number of quantities used from lookup table
+!bloss integer, parameter :: tabsize      = 12  ! number of quantities used from lookup table
+ integer:: tabsize      = 12  ! number of quantities used from lookup table !bloss(SplitIceOptics)
  integer, parameter :: colltabsize  =  2  ! number of ice-rain collection  quantities used from lookup table
  integer, parameter :: collitabsize =  2  ! number of ice-ice collection  quantities used from lookup table
 
  real, parameter    :: real_rcollsize = real(rcollsize)
 
- real, dimension(densize,rimsize,isize,tabsize) :: itab   !ice lookup table values
+ !bloss real, dimension(densize,rimsize,isize,tabsize) :: itab   !ice lookup table values
+ real, allocatable, dimension(:,:,:,:) :: itab   !ice lookup table values !bloss(SplitIceOptics)
 
 !ice lookup table values for ice-rain collision/collection
  double precision, dimension(densize,rimsize,isize,rcollsize,colltabsize)    :: itabcoll
@@ -93,13 +94,14 @@ use grid, only: masterproc, dompi,nstep,rank
                    vi,epsm,rhoa,map,ma,rr,bact,inv_rm1,inv_rm2,sig1,nanew1,f11,f21,sig2, &
                    nanew2,f12,f22,pi,thrd,sxth,piov3,piov6,diff_nucthrs,rho_rimeMin,     &
                    rho_rimeMax,inv_rho_rimeMax,max_total_Ni,dbrk,nmltratio,minVIS,maxVIS,&
-                   mu_r_constant
+                   mu_r_constant, &
+                   nsulf,ndust !BG apr 2020
 
  contains
 
 !==================================================================================================!
 
- subroutine p3_init(lookup_file_dir,nCat,model,stat)
+ subroutine p3_init(lookup_file_dir,nCat,model,stat,abort_on_err)
 
 !------------------------------------------------------------------------------------------!
 ! This subroutine initializes all physical constants and parameters needed by the P3       !
@@ -107,27 +109,29 @@ use grid, only: masterproc, dompi,nstep,rank
 ! 'P3_INIT' be called at the first model time step, prior to first call to 'P3_MAIN'.      !
 !------------------------------------------------------------------------------------------!
 
-  implicit none
+ implicit none
 
 ! Passed arguments:
- character*(*), intent(in)            :: lookup_file_dir            !directory of the lookup tables
- integer,       intent(in)            :: nCat                       !number of free ice categories
- integer,       intent(out), optional :: stat                       !return status of subprogram
- character(len=*), intent(in)         :: model                      !driving model
+ character*(*), intent(in)              :: lookup_file_dir          !directory of the lookup tables
+ integer,       intent(in)              :: nCat                     !number of free ice categories
+ integer,       intent(out),   optional :: stat                     !return status of subprogram
+ logical,       intent(in),    optional :: abort_on_err             !abort when an error is encountered [.false.]
+ character(len=*), intent(in), optional :: model                    !driving model
 
 ! Local variables and parameters:
  logical, save                :: is_init = .false.
- character(len=16), parameter :: version_p3               = '3.1.4 '!version number of P3
- character(len=16), parameter :: version_intended_table_1 = '4'     !lookupTable_1 version intended for this P3 version
- character(len=16), parameter :: version_intended_table_2 = '4'     !lookupTable_2 version intended for this P3 version
+ character(len=16), parameter :: version_p3               = '3.1.14'!version number of module_mp_p3.F90
+ character(len=16) :: version_intended_table_1 = '4.1'   !lookupTable_1 version intended for this P3 version
+ character(len=16), parameter :: version_intended_table_2 = '4.1'   !lookupTable_2 version intended for this P3 version
  character(len=1024)          :: version_header_table_1             !version number read from header, table 1
  character(len=1024)          :: version_header_table_2             !version number read from header, table 2
  character(len=1024)          :: lookup_file_1                      !lookup table, main
  character(len=1024)          :: lookup_file_2                      !lookup table for ice-ice interactions
  character(len=1024)          :: dumstr
- integer                      :: i,j,k,ii,jj,kk,jjj,jjj2,jjjj,jjjj2,end_status
+ integer                      :: i,j,k,ii,jj,kk,jjj,jjj2,jjjj,jjjj2,end_status,procnum,istat
  real                         :: lamr,mu_r,lamold,dum,initlamr,dm,dum1,dum2,dum3,dum4,dum5,  &
                                  dum6,dd,amg,vt,dia,vn,vm
+ logical                      :: err_abort
 
 
  !------------------------------------------------------------------------------------------!
@@ -136,13 +140,24 @@ use grid, only: masterproc, dompi,nstep,rank
  lookup_file_2 = trim(lookup_file_dir)//'/'//'p3_lookup_table_2.dat-v'//trim(version_intended_table_2)
 
 !-- override for local path/filenames:
-! lookup_file_1 = '/data/ords/armn/armngr8/storage_model/p3_lookup_tables/p3_lookup_table_1.dat-v'//trim(version_intended_table_1)
-! lookup_file_2 = '/data/ords/armn/armngr8/storage_model/p3_lookup_tables/p3_lookup_table_2.dat-v'//trim(version_intended_table_2)
-!==
+!lookup_file_1 = 'MY_LOCAL_PATH/p3_lookup_table_1.dat-v'//trim(version_intended_table_1)
+!lookup_file_2 = 'MY_LOCAL_PATH/p3_lookup_table_2.dat-v'//trim(version_intended_table_2)
 
+ if(doSplitIceOptics) then
+    lookup_file_1 = trim(lookup_file_1)//'-SplitIceOpt'
+    version_intended_table_1 = '4.1-SplitIceOpt'
+    tabsize=tabsize+6
+    write(*,*) 'Option for Split Ice Optics enabled in MICRO_P3BLAZ/module_mp_p3.f90'
+    write(*,*) 'Reading lookup file ', TRIM(lookup_file_1)
+ end if
+ ALLOCATE(itab(densize,rimsize,isize,tabsize), STAT=istat)
+ if(istat.ne.0) call task_abort_msg('Could not allocate itab in p3_init in MICRO_P3BLAZ/module_mp_p3.f90')
+ 
 !------------------------------------------------------------------------------------------!
 
  end_status = STATUS_ERROR
+ err_abort = .false.
+ if (present(abort_on_err)) err_abort = abort_on_err
  if (is_init) then
     if (present(stat)) stat = STATUS_OK
     return
@@ -161,6 +176,8 @@ use grid, only: masterproc, dompi,nstep,rank
 
 ! maximum total ice concentration (sum of all categories)
  max_total_Ni = MaxTotalIceNumber !bloss 2000.e+3 !about 2/cm3  !(m)
+ ndust        = NumCirrusINP  !BG apr 2020
+ nsulf        = NumCirrusSulf !BG apr 2020   
 
 ! switch for warm-rain parameterization
 ! = 1 Seifert and Beheng 2001
@@ -190,10 +207,10 @@ use grid, only: masterproc, dompi,nstep,rank
  f1r    = 0.78
  f2r    = 0.32
  ecr    = 1.
- rhow   = 997.
+ rhow   = 1000.
  cpw    = 4218.
- inv_rhow = 1.e-3  !inverse of (max.) density of liquid water
- mu_r_constant = 1.  !fixed shape parameter for mu_r
+ inv_rhow = 1./rhow  !inverse of (max.) density of liquid water
+ mu_r_constant = 0.  !fixed shape parameter for mu_r
 
 ! limits for rime density [kg m-3]
  rho_rimeMin     =  50.
@@ -213,7 +230,7 @@ use grid, only: masterproc, dompi,nstep,rank
  bimm   = 2.
  aimm   = 0.65
  rin    = 0.1e-6
- mi0    = 4.*piov3*900.*1.e-18
+ mi0    = 4.*piov3*900.*(IceNucleiRadius)**3 !bloss 1.e-18
 
  eci    = 0.5
  eri    = 1.
@@ -288,14 +305,24 @@ use grid, only: masterproc, dompi,nstep,rank
 !------------------------------------------------------------------------------------------!
 ! read in ice microphysics table
 
- if(masterproc) then !bloss: In SAM, only read lookup tables on master process
+ procnum = -1
+ if(masterproc) procnum = 0 !bloss/SAM
+!SAM#ifdef ECCCGEM
+!SAM call rpn_comm_rank(RPN_COMM_GRID,procnum,istat)
+ itab = 0.
+ itabcoll = 0.D0
+ itabcolli1 = 0.D0
+ itabcolli2 = 0.D0
+!SAM#endif
+
+ IF_PROC0: if (procnum == 0) then
 
  print*
  print*, ' P3 microphysics: v',version_p3
  print*, '   P3_INIT (reading/creating look-up tables [v',trim(version_intended_table_1), &
          ', v',trim(version_intended_table_2),']) ...'
 
- open(unit=10,file=lookup_file_1, status='old')
+ open(unit=10, file=lookup_file_1, status='old', action='read')
 
  !-- check that table version is correct:
  !   note:  to override and use a different lookup table, simply comment out
@@ -311,25 +338,39 @@ use grid, only: masterproc, dompi,nstep,rank
     print*, '************************************************'
     print*
     global_status = STATUS_ERROR
-    if (trim(model) == 'WRF') then
-       print*,'Stopping in P3 init'
-       stop
+    if (present(model)) then
+       if (trim(model) == 'WRF') then
+          print*,'Stopping in P3 init'
+          stop
+       endif
     endif
-    return
  endif
- read(10,*)
 
+ IF_OK: if (global_status /= STATUS_ERROR) then
+ read(10,*)
 
  do jj = 1,densize
     do ii = 1,rimsize
+       if(doSplitIceOptics) then
        do i = 1,isize
+          read(10,*) dum,dum,dum,dum,itab(jj,ii,i,1),itab(jj,ii,i,2),           &
+               itab(jj,ii,i,3),itab(jj,ii,i,4),itab(jj,ii,i,5),                 &
+               itab(jj,ii,i,6),itab(jj,ii,i,7),itab(jj,ii,i,8),dum,             &
+               itab(jj,ii,i,9),itab(jj,ii,i,10),itab(jj,ii,i,11),               &
+               itab(jj,ii,i,12),itab(jj,ii,i,13),itab(jj,ii,i,14),               &
+               itab(jj,ii,i,15),itab(jj,ii,i,16),itab(jj,ii,i,17),               &
+               itab(jj,ii,i,18)
+        enddo
+     else
+               do i = 1,isize
           read(10,*) dum,dum,dum,dum,itab(jj,ii,i,1),itab(jj,ii,i,2),           &
                itab(jj,ii,i,3),itab(jj,ii,i,4),itab(jj,ii,i,5),                 &
                itab(jj,ii,i,6),itab(jj,ii,i,7),itab(jj,ii,i,8),dum,             &
                itab(jj,ii,i,9),itab(jj,ii,i,10),itab(jj,ii,i,11),               &
                itab(jj,ii,i,12)
         enddo
-      !read in table for ice-rain collection
+       end if ! if(doSplitCloudOptics)
+       !read in table for ice-rain collection
        do i = 1,isize
           do j = 1,rcollsize
              read(10,*) dum,dum,dum,dum,dum,itabcoll(jj,ii,i,j,1),              &
@@ -340,25 +381,50 @@ use grid, only: masterproc, dompi,nstep,rank
        enddo
     enddo
  enddo
+ endif IF_OK
 
  close(10)
 
- end if ! if(masterproc)
+ endif IF_PROC0
 
- if(dompi) then
+!SAM#ifdef ECCCGEM
+!SAM call rpn_comm_bcast(global_status,1,RPN_COMM_INTEGER,0,RPN_COMM_GRID,istat)
+!SAM#endif
+
+if(dompi) then
+  if(masterproc) itmp(1) = global_status
+  call task_bcast_integer(0,itmp,1)
+  global_status = itmp(1)
+end if
+
+ if (global_status == STATUS_ERROR) then
+    if (err_abort) then
+       print*,'Stopping in P3 init'
+       call flush(6)
+       stop
+    endif
+    return
+ endif
+
+!SAM#ifdef ECCCGEM
+!SAM call rpn_comm_bcast(itab,size(itab),RPN_COMM_REAL,0,RPN_COMM_GRID,istat)
+!SAM call rpn_comm_bcast(itabcoll,size(itabcoll),RPN_COMM_DOUBLE_PRECISION,0,RPN_COMM_GRID,istat)
+!SAM#endif
+
+if(dompi) then
    call task_bcast_fourdim_array_real(0,itab,densize,rimsize,isize,tabsize)
    call task_bcast_fivedim_array_real8(0,itabcoll,densize,rimsize,isize,rcollsize,colltabsize)
- end if
-   
+end if
+
 ! read in ice-ice collision lookup table
 
 !------------------------------------------------------------------------------------------!
 
 !                   *** used for multicategory only ***
 
- if (nCat>1) then
+ IF_NCAT: if (nCat>1) then
 
-   if(masterproc) then !bloss: In SAM, only read lookup tables on master process
+   IF_PROC0B: if (procnum == 0) then
 
     open(unit=10,file=lookup_file_2,status='old')
 
@@ -377,12 +443,14 @@ use grid, only: masterproc, dompi,nstep,rank
        print*, '************************************************'
        print*
        global_status = STATUS_ERROR
-       if (trim(model) == 'WRF') then
-          print*,'Stopping in P3 init'
-          stop
+       if (present(model)) then
+          if (trim(model) == 'WRF') then
+             print*,'Stopping in P3 init'
+             stop
+          endif
        endif
-       return
     endif
+    IF_OKB: if (global_status /= STATUS_ERROR) then
     read(10,*)
 
     do i = 1,iisize
@@ -400,22 +468,47 @@ use grid, only: masterproc, dompi,nstep,rank
           enddo
        enddo
     enddo
+    endif IF_OKB
 
     close(unit=10)
 
-  end if ! if(masterproc)
+   endif IF_PROC0B
 
-  if(dompi) then
-    call task_bcast_sixdim_array_real8(0,itabcolli1,iisize,rimsize,densize,iisize,rimsize,densize)
-    call task_bcast_sixdim_array_real8(0,itabcolli2,iisize,rimsize,densize,iisize,rimsize,densize)
-  end if
-   
- else ! for single cat
+!SAM#ifdef ECCCGEM
+!SAM   call rpn_comm_bcast(global_status,1,RPN_COMM_INTEGER,0,RPN_COMM_GRID,istat)
+!SAM#
+
+   if(dompi) then
+     if(masterproc) itmp(1) = global_status
+     call task_bcast_integer(0,itmp,1)
+     global_status = itmp(1)
+   end if
+
+   if (global_status == STATUS_ERROR) then
+      if (err_abort) then
+         print*,'Stopping in P3 init'
+         call flush(6)
+         stop
+      endif
+      return
+   endif
+
+!SAM#ifdef ECCCGEM
+!SAM   call rpn_comm_bcast(itabcolli1,size(itabcolli1),RPN_COMM_DOUBLE_PRECISION,0,RPN_COMM_GRID,istat)
+!SAM   call rpn_comm_bcast(itabcolli2,size(itabcolli2),RPN_COMM_DOUBLE_PRECISION,0,RPN_COMM_GRID,istat)
+!SAM#endif
+
+   if(dompi) then
+     call task_bcast_sixdim_array_real8(0,itabcolli1,iisize,rimsize,densize,iisize,rimsize,densize)
+     call task_bcast_sixdim_array_real8(0,itabcolli2,iisize,rimsize,densize,iisize,rimsize,densize)
+   end if
+
+ else ! IF_NCAT for single cat
 
     itabcolli1 = 0.
     itabcolli2 = 0.
 
- endif
+ endif IF_NCAT
 
 !------------------------------------------------------------------------------------------!
 
@@ -535,7 +628,10 @@ use grid, only: masterproc, dompi,nstep,rank
 
 !.......................................................................
 
- if(masterproc) print*, '   P3_INIT DONE.'
+ if (procnum == 0) then
+    print*, '   P3_INIT DONE.'
+    print*
+ endif
 
  end_status = STATUS_OK
  if (present(stat)) stat = end_status
@@ -596,7 +692,7 @@ END subroutine p3_init
 
   ! rainnc        --> accumulated surface precip (mm)
   ! rainncv       --> one time step accumulated surface precip (mm)
-  ! sr            --> ice to liquid surface precip ratio
+  ! sr            --> ice to total surface precip ratio
   ! snownc        --> accumulated surface ice precip (mm)
   ! snowncv       --> one time step accumulated surface ice precip (mm)
   ! ids...kte     --> integer domain/tile bounds
@@ -694,11 +790,11 @@ END subroutine p3_init
 
      !surface precipitation output:
       dum1 = 1000.*dt
-      RAINNC(its:ite,j)  = RAINNC(its:ite,j) + pcprt_liq(:)*dum1  ! conversion from m/s to mm/time step
-      RAINNCV(its:ite,j) = pcprt_liq(:)*dum1                      ! conversion from m/s to mm/time step
-      SNOWNC(its:ite,j)  = SNOWNC(its:ite,j) + pcprt_sol(:)*dum1  ! conversion from m/s to mm/time step
-      SNOWNCV(its:ite,j) = pcprt_sol(:)*dum1                      ! conversion from m/s to mm/time step
-      SR(its:ite,j)      = pcprt_sol(:)/(pcprt_liq(:)+1.E-12)     ! solid-to-liquid ratio
+      RAINNC(its:ite,j)  = RAINNC(its:ite,j) + (pcprt_liq(:) + pcprt_sol(:))*dum1  ! conversion from m/s to mm/time step
+      RAINNCV(its:ite,j) = (pcprt_liq(:) + pcprt_sol(:))*dum1                      ! conversion from m/s to mm/time step
+      SNOWNC(its:ite,j)  = SNOWNC(its:ite,j) + pcprt_sol(:)*dum1                   ! conversion from m/s to mm/time step
+      SNOWNCV(its:ite,j) = pcprt_sol(:)*dum1                                       ! conversion from m/s to mm/time step
+      SR(its:ite,j)      = pcprt_sol(:)/(pcprt_liq(:)+pcprt_sol(:)+1.E-12)         ! solid-to-total ratio
 
     !convert nc array from 2D to 3D if Nc is predicted
       if (log_predictNc) then
@@ -771,7 +867,7 @@ END subroutine p3_init
 
   ! rainnc        --> accumulated surface precip (mm)
   ! rainncv       --> one time step accumulated surface precip (mm)
-  ! sr            --> ice to liquid surface precip ratio
+  ! sr            --> ice to total surface precip ratio
   ! snownc        --> accumulated surface ice precip (mm)
   ! snowncv       --> one time step accumulated surface ice precip (mm)
   ! ids...kte     --> integer domain/tile bounds
@@ -890,11 +986,11 @@ END subroutine p3_init
 
      !surface precipitation output:
       dum1 = 1000.*dt
-      RAINNC(its:ite,j)  = RAINNC(its:ite,j) + pcprt_liq(:)*dum1  ! conversion from m/s to mm/time step
-      RAINNCV(its:ite,j) = pcprt_liq(:)*dum1                      ! conversion from m/s to mm/time step
-      SNOWNC(its:ite,j)  = SNOWNC(its:ite,j) + pcprt_sol(:)*dum1  ! conversion from m/s to mm/time step
-      SNOWNCV(its:ite,j) = pcprt_sol(:)*dum1                      ! conversion from m/s to mm/time step
-      SR(its:ite,j)      = pcprt_sol(:)/(pcprt_liq(:)+1.E-12)     ! solid-to-liquid ratio
+      RAINNC(its:ite,j)  = RAINNC(its:ite,j) + (pcprt_liq(:) + pcprt_sol(:))*dum1  ! conversion from m/s to mm/time step
+      RAINNCV(its:ite,j) = (pcprt_liq(:) + pcprt_sol(:))*dum1                      ! conversion from m/s to mm/time step
+      SNOWNC(its:ite,j)  = SNOWNC(its:ite,j) + pcprt_sol(:)*dum1                   ! conversion from m/s to mm/time step
+      SNOWNCV(its:ite,j) = pcprt_sol(:)*dum1                                       ! conversion from m/s to mm/time step
+      SR(its:ite,j)      = pcprt_sol(:)/(pcprt_liq(:)+pcprt_sol(:)+1.E-12)         ! solid-to-total ratio
 
     !convert nc array from 2D to 3D if Nc is predicted
       if (log_predictNc) then
@@ -1110,8 +1206,6 @@ END subroutine p3_init
  character(len=16), parameter :: model = 'GEM'
 
 !----------------------------------------------------------------------------------------!
-
-!#include "tdpack_const.hf"  !No longer used .. commented code kept in for now
 
    end_status = STATUS_ERROR
 
@@ -1453,7 +1547,7 @@ END subroutine p3_init
        DELTA_Qtot = Qsi(k)*(1.-RHoo)                          ! half-width of Qtot subgrid PDF
        SCF(k)     = 0.5*(Qtot+DELTA_Qtot-QSI(k))/DELTA_Qtot   ! subgrid cloud fraction
 
-       if (SCF(k) .lt. 0.01 ) then          ! minimum allowed Cloud fraction (below it's clear-sky)
+       if (SCF(k) .lt. 0.01 ) then          ! minimum allowed Cloud fraction (below is clear-sky)
           SCF(k)    = 0.                    ! inverse of Cloud cover
           iSCF(k)   = 0.                    ! inverse of Cloud cover
           Qv_cld(k) = 0.                    ! water vapour mix. ratio in Cloudy part
@@ -1544,6 +1638,9 @@ END subroutine p3_init
 
  SUBROUTINE p3_main(qc,nc,qr,nr,th_old,th,qv_old,qv,dt,qitot,qirim,nitot,birim,ssat,uzpl, &
                     pres,dzq,it,prt_liq,prt_sol,its,ite,kts,kte,nCat,diag_ze,diag_effc,   &
+                    diag_qice_clice, diag_Dge_clice, & !bloss(SplitIceOptics)
+                    diag_qice_snow,  diag_Dge_snow,  & !bloss(SplitIceOptics)
+                    diag_qice_graup, diag_Dge_graup, & !bloss(SplitIceOptics)
                     diag_effi,diag_vmi,diag_di,diag_rhoi,n_diag_2d,diag_2d,n_diag_3d,     &
                     diag_3d,log_predictNc,typeDiags_ON,model,clbfact_dep,clbfact_sub,     &
                     debug_on,scpf_on,scpf_pfrac,scpf_resfact,SCF_out,prt_drzl,prt_rain,   &
@@ -1602,6 +1699,23 @@ END subroutine p3_init
  real, intent(out),   dimension(its:ite,kts:kte,nCat) :: diag_di    ! mean diameter of ice             m
  real, intent(out),   dimension(its:ite,kts:kte,nCat) :: diag_rhoi  ! bulk density of ice              kg m-1
 
+ !bloss(SplitIceOptics): cloud ice = all ice w/D<150um,
+ !                       snow = all ice with 150um < D < 500um AND rime fraction < 0.5
+ !                       graup = everything else
+ !  Unlike the diagnostic types below, most grid points with ice will contain all three
+ !    of these "types" of ice.  There are two goals of this approach:
+ !      - Simplify the radiation/microphysics coupling when using nCat>1 by combining
+ !         all small ice, aggregates and graupel together and return the qice and Dge of each.
+ !      - Allow for tuning of ice radiative effects by including/excluding different types of ice
+ !         and by changing the definition of the categories (though the latter requires rebuilding the lookup table).
+ real, intent(out),   dimension(its:ite,kts:kte)      :: diag_qice_clice  ! ice water mass mixing ratio of "cloud ice", kg kg-1
+ real, intent(out),   dimension(its:ite,kts:kte)      :: diag_qice_snow  ! ice water mass mixing ratio of "snow", kg kg-1
+ real, intent(out),   dimension(its:ite,kts:kte)      :: diag_qice_graup  ! ice water mass mixing ratio of "graup", kg kg-1
+ real, intent(out),   dimension(its:ite,kts:kte)      :: diag_Dge_clice  ! ice water mass mixing ratio of "cloud ice", m
+ real, intent(out),   dimension(its:ite,kts:kte)      :: diag_Dge_snow  ! ice water mass mixing ratio of "snow", m
+ real, intent(out),   dimension(its:ite,kts:kte)      :: diag_Dge_graup  ! ice water mass mixing ratio of "graup",m 
+ !bloss(SplitIceOptics)
+
  real, intent(out),   dimension(its:ite,kts:kte), optional :: diag_vis   ! visibility (total)          m
  real, intent(out),   dimension(its:ite,kts:kte), optional :: diag_vis1  ! visibility through fog      m
  real, intent(out),   dimension(its:ite,kts:kte), optional :: diag_vis2  ! visibility through rain     m
@@ -1627,8 +1741,8 @@ END subroutine p3_init
  real, intent(out), dimension(its:ite,kts:kte)      :: lamc_out    ! slope parameter for droplets
 
  !Guangxing Lin add SEDIMENTATION TENDENCIES FOR MIXING RATIO
- real, intent(inout), dimension(its:ite,kts:kte,5+4*nCat) :: mtend    ! microphysical tendencies for all microphysical fields (e.g., kg/kg/s)
- real, intent(inout), dimension(its:ite,kts:kte,5+4*nCat) :: stend    ! sedimentation tendencies for all microphysical fields (e.g., kg/kg/s)
+ real, intent(inout), dimension(its:ite,kts:kte,7+4*nCat) :: mtend    ! microphysical tendencies for all microphysical fields (e.g., kg/kg/s)
+ real, intent(inout), dimension(its:ite,kts:kte,7+4*nCat) :: stend    ! sedimentation tendencies for all microphysical fields (e.g., kg/kg/s)
 
  !BG process rates for output
  real, intent(inout), dimension(its:ite,kts:kte, nmicro_proc) :: micro_proc_rates !BG
@@ -1655,6 +1769,7 @@ END subroutine p3_init
  real, dimension(its:ite,kts:kte) :: mu_r  ! shape parameter of rain
  real, dimension(its:ite,kts:kte) :: t     ! temperature at the beginning of the microhpysics step [K]
  real, dimension(its:ite,kts:kte) :: t_old ! temperature at the beginning of the model time step [K]
+ real, dimension(its:ite,kts:kte) :: tc    ! temperature in celsius !BG, for not transforming a few times
 
 ! 2D size distribution and fallspeed parameters:
 
@@ -1704,9 +1819,13 @@ END subroutine p3_init
  real, dimension(nCat) :: qidep     ! vapor deposition
  real, dimension(nCat) :: qrcol     ! collection rain mass by ice
  real, dimension(nCat) :: qinuc     ! deposition/condensation freezing nuc
+ real, dimension(nCat) :: qinuc2    !BG cirrus deposition freezing of dust nuc
+ real, dimension(nCat) :: qinuc3    !BG hom freezing of sulfate solution droplets nuc
  real, dimension(nCat) :: nccol     ! change in cloud droplet number from collection by ice
  real, dimension(nCat) :: nrcol     ! change in rain number from collection by ice
  real, dimension(nCat) :: ninuc     ! change in ice number from deposition/cond-freezing nucleation
+ real, dimension(nCat) :: ninuc2    !BG cirrus deposition freezing of dust nuc, change in ice num
+ real, dimension(nCat) :: ninuc3    !BG hom freezing of sulfate solution droplets, change in ice num
  real, dimension(nCat) :: qisub     ! sublimation of ice
  real, dimension(nCat) :: qimlt     ! melting of ice
  real, dimension(nCat) :: nimlt     ! melting of ice
@@ -1734,8 +1853,12 @@ END subroutine p3_init
  real, dimension(nCat) :: nchomi    ! homogeneous freezing (cloud droplets) !BG added as separate tendency
  real, dimension(nCat) :: qrhomi    ! homogeneous freezing (rain) !BG added as separate tendency
  real, dimension(nCat) :: nrhomi    ! homogeneous freezing (rain) !BG added as separate tendency
- real, dimension(nCat) :: qcrfrz    ! freezing of cloud droplets (qinuc + qchetc + qcheti) and rain (qrhti+qrhetc) !BG
- real, dimension(nCat) :: ncrfrz    ! number freezing of cloud droplets (qinuc + qchetc + qcheti) and rain (qrhti+qrhetc) !BG
+ real, dimension(nCat) :: qcrfrz_het !renamed by adding _het !freezing of cloud droplets (qinuc + qchetc + qcheti) and rain (qrhti+qrhetc) !BG
+ real, dimension(nCat) :: ncrfrz_het !renamed by adding _het !number freezing of cloud droplets (qinuc + qchetc + qcheti) and rain (qrhti+qrhetc) !BG
+ real, dimension(nCat) :: qcrfrz_hom   !BG homogeneous freezing of rain and cloud droplets
+ real, dimension(nCat) :: ncrfrz_hom   !BG homogeneous freezing of rain and cloud droplets
+ real, dimension(nCat) :: qcrfrz   !BG  freezing of rain and cloud droplets
+ real, dimension(nCat) :: ncrfrz   !BG  freezing of rain and cloud droplets
  !SAM additions end
 
  real, dimension(nCat,nCat) :: nicol ! change of N due to ice-ice collision between categories
@@ -1750,8 +1873,9 @@ END subroutine p3_init
 
  real, dimension(its:ite,kts:kte)      :: inv_dzq,inv_rho,ze_ice,ze_rain,prec,           & !bloss: rho,       &
             rhofacr,rhofaci,acn,xxls,xxlv,xlf,qvs,qvi,sup,supi,ss,vtrmi1,vtrnitot,       &
-            tmparr1,mflux_r,mflux_i
-
+            tmparr1,mflux_r,mflux_i,invexn,                                              &
+            relhum     !BG added relhum
+ real, dimension(its:ite,kts:kte)      :: qvi_fix,qvs_fix !BG added for depofix
  real, dimension(kts:kte) :: dum_qit,dum_qr,dum_nit,dum_qir,dum_bir,dum_zit,dum_nr,      &
             dum_qc,dum_nc,V_qr,V_qit,V_nit,V_nr,V_qc,V_nc,V_zit,flux_qr,flux_qit,        &
             flux_qx,flux_nx,flux_qm,flux_qb,V_qx,V_qn,V_qm,V_qb,                         &
@@ -1770,8 +1894,10 @@ END subroutine p3_init
             fluxdiv_qx,fluxdiv_nx,fluxdiv_qm,fluxdiv_qb,flux_qx_kbot,Co_max,dt_sub,      &
             fluxdiv_zit,fluxdiv_qc,fluxdiv_nc,fluxdiv_nr,rgvm,D_new,Q_nuc,N_nuc,         &
             deltaD_init,dum1c,dum4c,dum5c,dumt,qcon_satadj,qdep_satadj,sources,sinks,    &
-            drhop,timeScaleFactor,dt_left,tmp4,tmp5,tmp6,tmp7,tmp8,tmp9
+            drhop,timeScaleFactor,dt_left,tmp4,tmp5,tmp6,tmp7,tmp8,tmp9,scrit,het_frac  !BG added scrit
+real    :: aaa_fix,ssat_cld_fix,dqsdt_fix,dqsidt_fix,dum_fix,abi_fix,oabi_fix !BG added all in this line for depofix
 
+ double precision :: tmpdbl1,tmpdbl2,tmpdbl3
 
  integer :: dumi,i,k,kk,ii,jj,iice,iice_dest,j,dumk,dumj,dumii,dumjj,dumzz,n,nstep,      &
             tmpint1,tmpint2,ktop,kbot,kdir,qcindex,qrindex,qiindex,dumic,dumiic,dumjjc,  &
@@ -1781,6 +1907,45 @@ END subroutine p3_init
             log_exitlevel,log_hmossopOn,log_qcpresent,log_qrpresent,log_qipresent,       &
             log_qxpresent
 
+!BG start
+!new freezing after Liu and Penner, 2005 with pre existing ice formulation from Karcher et al. 2006
+!at STP
+   real  :: ad, bd
+   real  ::  wbar1, wbar2
+
+   ! Local workspace
+   real :: nihf                      ! nucleated number from homogeneous freezing of so4
+   real :: niimm                     ! nucleated number from immersion freezing
+   real :: nidep                     ! nucleated number from deposition nucleation
+   real :: nimey                     ! nucleated number from deposition nucleation (meyers) !BG not used
+   real :: n1, ni                    ! nucleated number
+   real :: A, B, regm            ! work variable
+   real :: esl, esi, deles           ! work variable
+
+   !real(r8), intent(out) :: fhom       ! how much fraction of cloud can reach Shom
+   !BG i keep this local
+   real :: fhom       ! how much fraction of cloud can reach Shom
+
+   ! used in SUBROUTINE Vpreice
+   real :: Ni_preice        ! cloud ice number conc (1/m3)
+   real :: lami,Ri_preice   ! mean cloud ice radius (m)
+   real :: Shom             ! initial ice saturation ratio; if <1, use hom threshold Si
+   real :: detaT,RHimean    ! temperature standard deviation, mean cloudy RHi
+   real :: wpicehet   ! diagnosed Vertical velocity Reduction caused by preexisting ice (m/s), at shet
+
+   real :: weffhet    ! effective Vertical velocity for ice nucleation (m/s)  weff=wbar-wpicehet
+   real :: wpice !intent out?      ! diagnosed Vertical velocity Reduction caused by preexisting ice (m/s), at Shom
+   real :: weff  !intent out?     ! effective Vertical velocity for ice nucleation (m/s); weff=wbar-wpice
+!BG end
+
+!BG continuation
+real, parameter :: Shet   = 1.2     ! het freezing threshold
+real, parameter :: rhoice = 0.5e3   ! kg/m3, Wpice is not sensitive to rhoice
+real, parameter :: minweff= 0.001   ! m/s
+real, parameter :: gamma4=6.0       !used in preice
+
+real :: ci
+!BG end
 
 ! quantities related to process rates/parameters, interpolated from lookup tables:
 
@@ -1803,7 +1968,21 @@ END subroutine p3_init
  real    :: f1pr17   ! ice-ice category collection change in number
  real    :: f1pr18   ! ice-ice category collection change in mass
 
-! quantities related to diagnostic hydrometeor/precipitation types
+ !bloss(SplitIceOptics)
+ real    :: f1pr31   ! "cloud ice" as a mass fraction of all ice
+ real    :: f1pr32   ! Generalized effective size (Dge) of "cloud ice" (D<150um)
+ real    :: f1pr33   ! "snow" as a mass fraction of all ice
+ real    :: f1pr34   ! Dge of "snow" (150um<D<500um and rime fraction<0.5)
+ real    :: f1pr35   ! "graupel" as a mass fraction of all ice
+ real    :: f1pr36   ! Dge of "graupel" (everything else)
+
+ real :: Dge_numer, Dge_denom
+ real :: Dge_clice(nCat), Dge_snow(nCat), Dge_graup(nCat)
+ real :: qfrac_clice(nCat), qfrac_snow(nCat), qfrac_graup(nCat)
+
+ real :: IceMassRadius, tmp_xx, icefall_scale
+ 
+ ! quantities related to diagnostic hydrometeor/precipitation types
  real,    parameter                       :: freq3DtypeDiag     = 1.      !frequency (min) for full-column diagnostics
  real,    parameter                       :: thres_raindrop     = 100.e-6 !size threshold for drizzle vs. rain
  real,    dimension(its:ite,kts:kte)      :: Q_drizzle,Q_rain
@@ -1814,7 +1993,7 @@ END subroutine p3_init
  logical, parameter :: debug_ABORT  = .true.  !.true. will result in forced abort in s/r 'check_values'
 
  !SAM additions begin
- integer  :: idx !BG: index for process rate array
+ integer  :: idx, fidx !BG: index for process rate array
  !SAM additions end
 
 !-----------------------------------------------------------------------------------!
@@ -1888,21 +2067,22 @@ END subroutine p3_init
 ! Determine threshold size difference [m] as a function of nCat
 ! (used for destination category upon ice initiation)
 ! note -- this code could be moved to 'p3_init'
- select case (nCat)
-    case (1)
-       deltaD_init = 999.    !not used if n_iceCat=1 (but should be defined)
-    case (2)
-       deltaD_init = 500.e-6
-    case (3)
-       deltaD_init = 400.e-6
-    case (4)
-       deltaD_init = 235.e-6
-    case (5)
-       deltaD_init = 175.e-6
-    case (6:)
-       deltaD_init = 150.e-6
- end select
-
+ !select case (nCat)
+ !   case (1)
+ !      deltaD_init = 999.    !not used if n_iceCat=1 (but should be defined)
+ !   case (2)
+ !      deltaD_init = 500.e-6
+ !   case (3)
+ !      deltaD_init = 400.e-6
+ !   case (4)
+ !      deltaD_init = 235.e-6
+ !   case (5)
+ !      deltaD_init = 175.e-6
+ !   case (6:)
+ !      deltaD_init = 150.e-6
+ !end select
+  
+  deltaD_init = minDiam !BG, defined in the P3 namelist
 ! deltaD_init = 250.e-6   !for testing
 ! deltaD_init = dummy_in   !temporary; passed in from cld1d
 
@@ -1934,6 +2114,12 @@ END subroutine p3_init
  diag_effc = 10.e-6 ! default value
 !diag_effr = 25.e-6 ! default value
  diag_effi = 25.e-6 ! default value
+ diag_qice_clice = 0.
+ diag_qice_snow = 0.
+ diag_qice_graup = 0.
+ diag_Dge_clice = 25.e-6 ! default value
+ diag_Dge_snow  = 25.e-6 ! default value
+ diag_Dge_graup = 25.e-6 ! default value
  diag_vmi  = 0.
  diag_di   = 0.
  diag_rhoi = 0.
@@ -1943,6 +2129,7 @@ END subroutine p3_init
 !rhorime_r = 400.
 
  tmparr1 = (pres*1.e-5)**(rd*inv_cp)
+ invexn  = 1./tmparr1        !inverse Exner function array
  t       = th    *tmparr1    !compute temperature from theta (value at beginning of microphysics step)
  t_old   = th_old*tmparr1    !compute temperature from theta (value at beginning of model time step)
  qv      = max(qv,0.)        !clip water vapor to prevent negative values passed in (beginning of microphysics)
@@ -1955,6 +2142,8 @@ END subroutine p3_init
 
  pgam_out =0.0
  lamc_out =0.0
+!BG added
+ tc = t - 273.15
 
 !------------------------------------------------------------------------------------------!
  !bloss: set up for computation of microphysical source terms
@@ -1962,10 +2151,12 @@ END subroutine p3_init
  mtend(:,:,incl) = nc(:,:)
  mtend(:,:,iqr)  = qr(:,:)
  mtend(:,:,inr)  = nr(:,:)
- mtend(:,:,iqit) = qitot(:,:,1) ! assume nCat==1
- mtend(:,:,iqir) = qirim(:,:,1)
- mtend(:,:,iqib) = qitot(:,:,1)
- mtend(:,:,inci) = nitot(:,:,1)
+ do iice = 1,nCat
+   mtend(:,:,iqit(iice)) = qitot(:,:,iice) !bloss: Relax to allow nCat>1
+   mtend(:,:,iqir(iice)) = qirim(:,:,iice)
+   mtend(:,:,iqib(iice)) = birim(:,:,iice) !bloss(2020-12-10): fix typo (qitot-->birim)
+   mtend(:,:,inci(iice)) = nitot(:,:,iice)
+ end do
 
 !SAM additions end
 !-----------------------------------------------------------------------------------!
@@ -2005,7 +2196,11 @@ END subroutine p3_init
           supi(i,k)    = (ssat(i,k)+qvs(i,k)-qvi(i,k))/qvi(i,k)
        endif
 
-       rhofacr(i,k) = icefall_fudge*(rhosur*inv_rho(i,k))**0.54
+       !BG relative humidty with respect to water in %
+       relhum(i,k)  = (sup(i,k)+1.)*100.0
+       !BG end
+
+       rhofacr(i,k) = (rhosur*inv_rho(i,k))**0.54
        rhofaci(i,k) = icefall_fudge*(rhosui*inv_rho(i,k))**0.54
        dum          = 1.496e-6*t(i,k)**1.5/(t(i,k)+120.)  ! this is mu
        acn(i,k)     = g*rhow/(18.*dum)  ! 'a' parameter for droplet fallspeed (Stokes' law)
@@ -2017,7 +2212,9 @@ END subroutine p3_init
 
 ! The test below is skipped if SCPF is not used since now, if SCF>0 somewhere, then nucleation is possible.
 ! If there is the possibility of nucleation or droplet activation (i.e., if RH is relatively high)
-! then calculate microphysical processes even if there is no existing condensate
+! then calculate microphysical processes even if there is no existing condensate.
+! Note only theta is updated from clipping and not temp, though temp is used for subsequent calculations.
+! This change is tiny and therefore neglected.
        if ((t(i,k).lt.273.15 .and. supi(i,k).ge.-0.05) .or.                              &
            (t(i,k).ge.273.15 .and. sup(i,k).ge.-0.05 ) .and. (.not. SCPF_on))            &
            log_nucleationPossible = .true.
@@ -2027,7 +2224,7 @@ END subroutine p3_init
 
        if (qc(i,k).lt.qsmall .or. (qc(i,k).lt.1.e-8 .and. sup(i,k).lt.-0.1)) then
           qv(i,k) = qv(i,k) + qc(i,k)
-          th(i,k) = th(i,k) - th(i,k)/t(i,k)*qc(i,k)*xxlv(i,k)*inv_cp
+          th(i,k) = th(i,k) - invexn(i,k)*qc(i,k)*xxlv(i,k)*inv_cp
           qc(i,k) = 0.
           nc(i,k) = 0.
        else
@@ -2036,7 +2233,7 @@ END subroutine p3_init
 
        if (qr(i,k).lt.qsmall .or. (qr(i,k).lt.1.e-8 .and. sup(i,k).lt.-0.1)) then
           qv(i,k) = qv(i,k) + qr(i,k)
-          th(i,k) = th(i,k) - th(i,k)/t(i,k)*qr(i,k)*xxlv(i,k)*inv_cp
+          th(i,k) = th(i,k) - invexn(i,k)*qr(i,k)*xxlv(i,k)*inv_cp
           qr(i,k) = 0.
           nr(i,k) = 0.
        else
@@ -2047,7 +2244,7 @@ END subroutine p3_init
           if (qitot(i,k,iice).lt.qsmall .or. (qitot(i,k,iice).lt.1.e-8 .and.             &
            supi(i,k).lt.-0.1)) then
              qv(i,k) = qv(i,k) + qitot(i,k,iice)
-             th(i,k) = th(i,k) - th(i,k)/t(i,k)*qitot(i,k,iice)*xxls(i,k)*inv_cp
+             th(i,k) = th(i,k) - invexn(i,k)*qitot(i,k,iice)*xxls(i,k)*inv_cp
              qitot(i,k,iice) = 0.
              nitot(i,k,iice) = 0.
              qirim(i,k,iice) = 0.
@@ -2059,7 +2256,7 @@ END subroutine p3_init
           if (qitot(i,k,iice).ge.qsmall .and. qitot(i,k,iice).lt.1.e-8 .and.             &
            t(i,k).ge.273.15) then
              qr(i,k) = qr(i,k) + qitot(i,k,iice)
-             th(i,k) = th(i,k) - th(i,k)/t(i,k)*qitot(i,k,iice)*xlf(i,k)*inv_cp
+             th(i,k) = th(i,k) - invexn(i,k)*qitot(i,k,iice)*xlf(i,k)*inv_cp
              qitot(i,k,iice) = 0.
              nitot(i,k,iice) = 0.
              qirim(i,k,iice) = 0.
@@ -2104,6 +2301,13 @@ END subroutine p3_init
           if (qitot(i,k,iice).ge.qsmall) log_exitlevel = .false.
        enddo
 
+       !The test below is skipped if SCPF is used since now, if SCF>0 somewhere, then nucleation is possible
+       if ( (     SCPF_on) .and. log_exitlevel .and.       &
+          (SCF(k).lt.0.01) )  goto 555 !i.e. skip all process rates !%%% FRED TEST NOT SURE
+       if ( (.not.SCPF_on) .and. log_exitlevel .and.       &
+          ((t(i,k).lt.273.15 .and. supi(i,k).lt.-0.05) .or.&
+           (t(i,k).ge.273.15 .and. sup(i,k) .lt.-0.05))) goto 555   !i.e. skip all process rates
+
     ! initialize warm-phase process rates
        qcacc   = 0.;     qrevp   = 0.;     qccon   = 0.
        qcaut   = 0.;     qcevp   = 0.;     qrcon   = 0.
@@ -2125,15 +2329,12 @@ END subroutine p3_init
 
        !SAM additions begin
       qcrfrz  = 0.;     ncrfrz  = 0. !BG added, sum of all freezing rates
-      qchomi  = 0.;  nchomi  = 0.; qrhomi=0.;  nrhomi=0. !BG added, for hom frz
+      qchomi  = 0.;     nchomi  = 0.;      qrhomi=0.;     nrhomi=0. !BG added, for hom frz
+      ninuc2  = 0.;     ninuc3  = 0.; !BG
+      qinuc2  = 0.;     qinuc3  = 0.; !BG
+      qcrfrz_het=0.;ncrfrz_het=0.;!in the other loop !qcrfrz_hom=0.;ncrfrz_hom=0. !BG added, sum of all freezing rates
+      !in the other loop !!! qchomi  = 0.;  nchomi  = 0.; qrhomi=0.;  nrhomi=0. !BG added, for hom frz
        !SAM additions end
-
-       !The test below is skipped if SCPF is used since now, if SCF>0 somewhere, then nucleation is possible
-       if ( (     SCPF_on) .and. log_exitlevel .and.       &
-          (SCF(k).lt.0.01) )  goto 555 !i.e. skip all process rates !%%% FRED TEST NOT SURE
-       if ( (.not.SCPF_on) .and. log_exitlevel .and.       &
-          ((t(i,k).lt.273.15 .and. supi(i,k).lt.-0.05) .or.&
-           (t(i,k).ge.273.15 .and. sup(i,k) .lt.-0.05))) goto 555   !i.e. skip all process rates
 
        log_wetgrowth = .false.
 
@@ -2159,7 +2360,7 @@ END subroutine p3_init
           if (abs(epsilon).ge.1.e-15) then
              qc(i,k)   = qc(i,k)+epsilon
              qv(i,k)   = qv(i,k)-epsilon
-             th(i,k)   = th(i,k)+epsilon*th(i,k)/t(i,k)*xxlv(i,k)*inv_cp
+             th(i,k)   = th(i,k)+epsilon*invexn(i,k)*xxlv(i,k)*inv_cp
             ! recalculate variables if there was adjustment
              t(i,k)    = th(i,k)*(1.e-5*pres(i,k))**(rd*inv_cp)
              qvs(i,k)  = qv_sat(t(i,k),pres(i,k),0)
@@ -2560,7 +2761,7 @@ END subroutine p3_init
 
           else
              rhorime_c(iice) = 400.
-!             rhorime_r(iice) = 400.
+!            rhorime_r(iice) = 400.
           endif ! qi > qsmall and T < 273.15
 
     !--------------------
@@ -2583,19 +2784,26 @@ END subroutine p3_init
           dum   = (1./lamc(i,k))**3
 !         qcheti(iice_dest) = cons6*cdist1(i,k)*gamma(7.+pgam(i,k))*exp(aimm*(273.15-t(i,k)))*dum**2
 !         ncheti(iice_dest) = cons5*cdist1(i,k)*gamma(pgam(i,k)+4.)*exp(aimm*(273.15-t(i,k)))*dum
-!    In this form, there is a problem when T is very low, which can happen in global simulation -MK
-          Q_nuc = cons6*cdist1(i,k)*gamma(7.+mu_c(i,k))*exp(aimm*(273.15-t(i,k)))*dum**2
-          N_nuc = cons5*cdist1(i,k)*gamma(mu_c(i,k)+4.)*exp(aimm*(273.15-t(i,k)))*dum
-!          Q_nuc = cons6*cdist1(i,k)*gamma(7.+mu_c(i,k))*exp(aimm*min(38.,273.15-t(i,k)))*dum**2
-!          N_nuc = cons5*cdist1(i,k)*gamma(mu_c(i,k)+4.)*exp(aimm*min(38.,273.15-t(i,k)))*dum
-          if (nCat>1) then
-            !determine destination ice-phase category:
-             dum1  = 900.     !density of new ice
-             D_new = ((Q_nuc*6.)/(pi*dum1*N_nuc))**thrd
-             call icecat_destination(qitot(i,k,:)*iSCF(k),diam_ice(i,k,:),D_new,deltaD_init,iice_dest)
 
-             if (global_status /= STATUS_OK) return
-          else
+!         Q_nuc = cons6*cdist1(i,k)*gamma(7.+mu_c(i,k))*exp(aimm*(273.15-t(i,k)))*dum**2
+!         N_nuc = cons5*cdist1(i,k)*gamma(mu_c(i,k)+4.)*exp(aimm*(273.15-t(i,k)))*dum
+          tmpdbl1  = dexp(dble(aimm*(273.15-t(i,k))))
+          tmpdbl2  = dble(dum)
+          Q_nuc = cons6*cdist1(i,k)*gamma(7.+mu_c(i,k))*tmpdbl1*tmpdbl2**2
+          N_nuc = cons5*cdist1(i,k)*gamma(mu_c(i,k)+4.)*tmpdbl1*tmpdbl2
+
+          if (nCat>1) then
+             if (frzmodes) then !BG freezing separate category separate source
+                iice_dest=1   !cont+imm = cat 1 
+             else
+               !determine destination ice-phase category:
+               dum1  = 900.     !density of new ice
+               D_new = ((Q_nuc*6.)/(pi*dum1*N_nuc))**thrd
+               call icecat_destination(qitot(i,k,:)*iSCF(k),diam_ice(i,k,:),D_new,deltaD_init,iice_dest)
+
+               if (global_status /= STATUS_OK) return
+             endif !BG, frzmodes
+          else !nCat=1
              iice_dest = 1
           endif
           qcheti(iice_dest) = Q_nuc
@@ -2608,29 +2816,41 @@ END subroutine p3_init
 ! for future: get rid of log statements below for rain freezing
 
        if (qr(i,k)*iSPF(k).ge.qsmall.and.t(i,k).le.269.15) then
-!    In this form, there is a problem when T is very low, which can happen in global simulation -MK
-          Q_nuc = cons6*exp(log(cdistr(i,k))+log(gamma(7.+mu_r(i,k)))-6.*log(lamr(i,k)))* &
-                  exp(aimm*(273.15-T(i,k)))*SPF(k)
-          N_nuc = cons5*exp(log(cdistr(i,k))+log(gamma(mu_r(i,k)+4.))-3.*log(lamr(i,k)))* &
-                  exp(aimm*(273.15-T(i,k)))*SPF(k)
-!          Q_nuc = cons6*exp(log(cdistr(i,k))+log(gamma(7.+mu_r(i,k)))-6.*log(lamr(i,k)))* &
-!                  exp(aimm*min(38.,273.15-T(i,k)))*SPF(k)
-!          N_nuc = cons5*exp(log(cdistr(i,k))+log(gamma(mu_r(i,k)+4.))-3.*log(lamr(i,k)))* &
-!                  exp(aimm*min(38.,273.15-T(i,k)))*SPF(k)
-          if (nCat>1) then
-             !determine destination ice-phase category:
-             dum1  = 900.     !density of new ice
-             D_new = ((Q_nuc*6.)/(pi*dum1*N_nuc))**thrd
-             call icecat_destination(qitot(i,k,:)*iSCF(k),diam_ice(i,k,:),D_new,          &
-                               deltaD_init,iice_dest)
-             if (global_status /= STATUS_OK) return
-           else
-              iice_dest = 1
-           endif
-           qrheti(iice_dest) = Q_nuc
-           nrheti(iice_dest) = N_nuc
-       endif
 
+!         Q_nuc = cons6*exp(log(cdistr(i,k))+log(gamma(7.+mu_r(i,k)))-6.*log(lamr(i,k)))*exp(aimm*(273.15-t(i,k)))*SPF(k)
+!         N_nuc = cons5*exp(log(cdistr(i,k))+log(gamma(mu_r(i,k)+4.))-3.*log(lamr(i,k)))*exp(aimm*(273.15-t(i,k)))*SPF(k)
+          tmpdbl1 = dexp(dble(log(cdistr(i,k))+log(gamma(7.+mu_r(i,k)))-6.*log(lamr(i,k))))
+          tmpdbl2 = dexp(dble(log(cdistr(i,k))+log(gamma(mu_r(i,k)+4.))-3.*log(lamr(i,k))))
+          tmpdbl3 = dexp(dble(aimm*(273.15-t(i,k))))
+          Q_nuc = cons6*tmpdbl1*tmpdbl3*SPF(k)
+          N_nuc = cons5*tmpdbl2*tmpdbl3*SPF(k)
+
+          if (nCat>1) then
+             if (frzmodes) then !BG freezing separate category separate source
+                iice_dest=2   !imm frz of rain = cat 2
+             else
+               !determine destination ice-phase category:
+               dum1  = 900.     !density of new ice
+               D_new = ((Q_nuc*6.)/(pi*dum1*N_nuc))**thrd
+               call icecat_destination(qitot(i,k,:)*iSCF(k),diam_ice(i,k,:),D_new,deltaD_init,iice_dest)
+
+               if (global_status /= STATUS_OK) return
+             endif !BG, frzmodes
+          else
+             iice_dest = 1
+          endif
+          !BG
+          if (no_ice_nucleation .or. no_het_ice_nucleation) then
+            qrheti(iice_dest) = 0.
+            nrheti(iice_dest) = 0.
+          else
+            qrheti(iice_dest) = Q_nuc
+            nrheti(iice_dest) = N_nuc
+          end if
+          !BG end
+
+       endif !qr*iSPF...
+ 
 
 !......................................
 ! rime splintering (Hallet-Mossop 1974)
@@ -2638,10 +2858,14 @@ END subroutine p3_init
        rimesplintering_on:  if (log_hmossopOn) then
 
           if (nCat>1) then
-             !determine destination ice-phase category
-             D_new = 10.e-6 !assumes ice crystals from rime splintering are tiny
-             call icecat_destination(qitot(i,k,:)*iSCF(k),diam_ice(i,k,:),D_new,deltaD_init,iice_dest)
-             if (global_status /= STATUS_OK) return
+             if (frzmodes) then !BG freezing separate categories
+                iice_dest=3 !Hallet Mossop = cat 3 (if allowed)
+             else
+               !determine destination ice-phase category
+               D_new = 10.e-6 !assumes ice crystals from rime splintering are tiny
+               call icecat_destination(qitot(i,k,:)*iSCF(k),diam_ice(i,k,:),D_new,deltaD_init,iice_dest)
+               if (global_status /= STATUS_OK) return
+             endif !BG frzmodes
           else
              iice_dest = 1
           endif
@@ -2704,16 +2928,17 @@ END subroutine p3_init
 
           call find_lookupTable_indices_3(dumii,dumjj,dum1,rdumii,rdumjj,inv_dum3,mu_r(i,k),lamr(i,k))
          !interpolate value at mu_r
-          dum1 = revap_table(dumii,dumjj)+(rdumii-real(dumii))*inv_dum3*                   &
+          dum1 = revap_table(dumii,dumjj)+(rdumii-real(dumii))*                          &
                  (revap_table(dumii+1,dumjj)-revap_table(dumii,dumjj))
+
          !interoplate value at mu_r+1
-          dum2 = revap_table(dumii,dumjj+1)+(rdumii-real(dumii))*inv_dum3*                 &
+          dum2 = revap_table(dumii,dumjj+1)+(rdumii-real(dumii))*                        &
                  (revap_table(dumii+1,dumjj+1)-revap_table(dumii,dumjj+1))
          !final interpolation
           dum  = dum1+(rdumjj-real(dumjj))*(dum2-dum1)
 
-          epsr = 2.*pi*cdistr(i,k)*rho(i,k)*dv*(f1r*gamma(mu_r(i,k)+2.)/(lamr(i,k))+f2r*   &
-                 (rho(i,k)/mu)**0.5*sc**thrd*dum)
+          epsr = 2.*pi*cdistr(i,k)*rho(i,k)*dv*(f1r*gamma(mu_r(i,k)+2.)/(lamr(i,k))      &
+                  +f2r*(rho(i,k)/mu)**0.5*sc**thrd*dum)
        else
           epsr = 0.
        endif
@@ -2843,8 +3068,6 @@ END subroutine p3_init
 
 
 !................................................................
-! deposition/condensation-freezing nucleation
-!   (allow ice nucleation if T < -15 C and > 5% ice supersaturation)
 
        if (.not. scpf_ON)  then
           sup_cld  = sup(i,k)
@@ -2854,30 +3077,378 @@ END subroutine p3_init
           sup_cld = Qv_cld(k)/qvs(i,k)-1.!in-cloud  sub/sur-saturation w.r.t. liq in %
        endif
 
-       if (t(i,k).lt.258.15 .and. supi_cld.ge.0.05) then
-!         dum = exp(-0.639+0.1296*100.*supi(i,k))*1000.*inv_rho(i,k)  !Meyers et al. (1992)
-!  problem when T is too cold - MK
-          dum = 0.005*exp(0.304*(273.15-t(i,k)))*1000.*inv_rho(i,k)   !Cooper (1986)
-!          dum = 0.005*exp(0.304*min(38.,273.15-t(i,k)))*1000.*inv_rho(i,k)   !Cooper (1986)
-          dum = min(dum,100.e3*inv_rho(i,k)*SCF(k))
-          N_nuc = max(0.,(dum-sum(nitot(i,k,:)))*odt)
+   if (iIceNucleationScheme.eq.1) then !BG
+  !................................................................
+  ! deposition/condensation-freezing nucleation
+  ! allow ice nucleation if < -15 C and > 5% ice supersaturation
+      if (t(i,k).lt.258.15 .and. supi_cld .ge.0.05) then
+        if (do_meyers) then !BG
+          dum = exp(-0.639+0.1296*100.*supi_cld)*1000.*inv_rho(i,k)  !Meyers et al. (1992)
+        else
+          dum = 0.005*dexp(dble(0.304*(273.15-t(i,k))))*1000.*inv_rho(i,k)   !Cooper (1986) in units # kg-1
+        endif !BG Meyers or Cooper
+         dum = min(dum,100.e3*inv_rho(i,k)*SCF(k)) !set max to 100 per L
+         N_nuc =max(0.,(dum-sum(nitot(i,k,:)))*odt)
 
-          if (N_nuc.ge.1.e-20) then
-             Q_nuc = max(0.,(dum-sum(nitot(i,k,:)))*mi0*odt)
+         if (N_nuc.ge.1.e-20) then
+            Q_nuc = max(0.,(dum-sum(nitot(i,k,:)))*mi0*odt)
              if (nCat>1) then
-                !determine destination ice-phase category:
-                dum1  = 900.     !density of new ice
-                D_new = ((Q_nuc*6.)/(pi*dum1*N_nuc))**thrd
-                call icecat_destination(qitot(i,k,:)*iSCF(k),diam_ice(i,k,:),D_new,deltaD_init,iice_dest)
-                if (global_status /= STATUS_OK) return
-             else
-                iice_dest = 1
-             endif
-             qinuc(iice_dest) = Q_nuc
-             ninuc(iice_dest) = N_nuc
-          endif
+                if (frzmodes) then !BG freezing separate category separate source
+                   iice_dest=4  !depo/condensation freezing nucleation STANDARD = Cat4
+                else
+                  !determine destination ice-phase category:
+                  dum1  = 900.     !density of new ice
+                  D_new = ((Q_nuc*6.)/(pi*dum1*N_nuc))**thrd
+                  call icecat_destination(qitot(i,k,:)*iSCF(k),diam_ice(i,k,:),D_new,deltaD_init,iice_dest)
+
+                  if (global_status /= STATUS_OK) return
+                endif !BG, frzmodes
+            else
+               iice_dest = 1
+            endif
+
+            qinuc(iice_dest) = Q_nuc
+            ninuc(iice_dest) = N_nuc
+
+         endif ! if(N_nuc>1e-20)
+
+      endif !(t(i,k).lt.258.15 .and. supi(i,k).ge.0.05)
+
+
+   elseif (iIceNucleationScheme.eq.2) then !BG
+
+      if ( (t(i,k).lt.258.15) .and. (t(i,k) .ge. 236.15) .and. (qc(i,k) .gt. qsmall) ) then
+      ! liquid cloud between -15 and -37 C
+      if ( (supi(i,k).ge.0.05) .or. ( (t(i,k).lt.241.15) .and. (supi(i,k).ge.0.005) ) ) then
+         ! 1.) deposition/condensation-freezing nucleation for MIXED PHASE
+         !Notes:
+         ! - BG added second condition (T<-31 C, Si>1.005) to prevent too much "hom frz at -37"
+         ! - BG added a qc>qsmall condition above: based on recent findings that deposition freezing
+         !      is negligible in mixed phase (e.g. Ansmann et al., 2018).  Therefore, in mixed phase,
+         !      freeze occurs only by immersion, contact and possibly condensation freezing 
+         !      (e.g. Hoose and Mohler, 2012, Lohmann et al., 2016)
+
+         if (do_meyers) then !BG
+            dum = exp(-0.639+0.1296*100.*supi(i,k))*1000.*inv_rho(i,k)  !Meyers et al. (1992) per m3
+         else
+            dum = 0.005*exp(0.304*(273.15-t(i,k)))*1000.*inv_rho(i,k)   !Cooper (1986)
+         endif !BG Meyers of Cooper?
+         dum = min(dum,150.e3*inv_rho(i,k)*SCF(k)) !BG increased max limit from 100 to 150/L
+         N_nuc =max(0.,(dum-sum(nitot(i,k,:)))*odt)
+
+         if (N_nuc.ge.1.e-20) then
+            Q_nuc = max(0.,(dum-sum(nitot(i,k,:)))*mi0*odt)
+
+            if (nCat>1) then
+               if (frzmodes) then !BG freezing separate category separate source
+                  iice_dest=4   !depo/cond frz BG modified in Cat4 
+               else
+                  !determine destination ice-phase category:
+                  dum1  = 900.     !density of new ice
+                  D_new = ((Q_nuc*6.)/(pi*dum1*N_nuc))**thrd
+                  call icecat_destination(qitot(i,k,:)*iSCF(k),diam_ice(i,k,:),D_new,deltaD_init,iice_dest)
+
+                  if (global_status /= STATUS_OK) return
+               endif !BG, frzmodes
+            else
+               iice_dest = 1
+            endif
+
+            qinuc(iice_dest) = Q_nuc
+            ninuc(iice_dest) = N_nuc
+         endif
+
+      end if ! Si>1.05 or (Si>1.005 & T<241.15K)
+
+   endif ! 236.15 K < T < 258.15 .and. qc > qcsmall
+
+   !BG aug 2023 test
+   if (dust_ramp) then
+      ! ndust = NumCirrusINP above -40C and = ramp_min*NumCirrusINP below -70C
+      !   varies linearly by temperature in between
+      ndust = NumCirrusINP*MAX(ramp_min, MIN(1., &
+                               ramp_min + (1. - ramp_min) * (t(i,k) - 203.15) / 30.0 ) )
+      !in units cm-3
+   end if !dust ramp BG 
+
+   !BG copied from e3sm code
+   !competition with HOMOG + HETEROG NUCLEATION (+preex ice if set to true)
+   if (do_new_lp_frz) then
+     ! temp variables that depend on use_preexisting_ice
+     wbar1 = uzpl(i,k)
+     wbar2 = uzpl(i,k)
+     !endif
+     !===========================
+    if (use_preexisting_ice) then
+       !This formulation, which accounts for the presence of pre-existing ice on nucleation,
+       !  is based on Karcher et al., 2006, with the implementation taken from E3SMv1 and 
+       !  based on Shi et al., 2015, ACP
+
+       Ni_preice = sum(nitot(i,k,:))*rho(i,k) ! (convert from #/kg -> #/m3)
+
+       if (Ni_preice > 10.0 .and. sum(qitot(i,k,:)) > 1.e-10 ) then    ! > 0.01/L = 10/m3
+          Shom = -1.5   ! if Shom<1 , Shom will be recalculated in SUBROUTINE Vpreice, according to Ren & McKenzie, 2005
+          ci = rhoice*pi/6.
+          lami = (gamma4*ci*sum(nitot(i,k,:))/sum(qitot(i,k,:)) )**(1./3.) !BG sum because of multiple categories
+          Ri_preice = 0.5/lami                   ! radius  BG i think assuming sphere
+          Ri_preice = max(Ri_preice, 1e-8)       ! >0.01micron
+          call Vpreice(pres(i,k), t(i,k), Ri_preice, Ni_preice, Shom, wpice)  !BG: pres instead of pmid -> i think is ok
+          call Vpreice(pres(i,k), t(i,k), Ri_preice, Ni_preice, Shet, wpicehet)
+       else
+          wpice    = 0.0
+          wpicehet = 0.0
        endif
 
+       weff     = max(uzpl(i,k)-wpice, minweff)
+       wpice    = min(wpice, uzpl(i,k))
+       weffhet  = max(uzpl(i,k)-wpicehet,minweff)
+       wpicehet = min(wpicehet, uzpl(i,k))
+
+       wbar1 = weff
+       wbar2 = weffhet
+
+       if (do_mesoscale_variab) then
+          ! Option to allow mesoscale variability of supersaturation, which
+          !   restricts homogeneous nucleation to a fraction fo the grid cell
+          !   (fhom).  Seems to be intended for larger (GCM) grid boxes, probably
+          !   at least 10km.  Might make sense in finer resolution simulations
+          !   with subgrid cloudiness.  Described in Shi et al., 2015, ACP section 2.3
+
+          detaT   = uzpl(i,k)/0.23
+          !BG: this is what E3SM used: RHimean = 1.0
+          RHimean = 1.0 + supi_cld !BG use calculated supersat value
+          call frachom(t(i,k), RHimean, detaT, fhom)
+       else
+          fhom = 1.0 !for cloud fractions 0/1 this makes most sense
+       end if
+
+    end if !preexisting ice
+    !========================
+
+   ni = 0.
+    !temp in celsius tc = tair - 273.15_r8
+
+    ! initialize
+    niimm = 0.
+    nidep = 0.
+    nihf  = 0.
+    deles = 0.
+    esi   = 0.
+
+    !? BG why cld cover? if(so4_num >= 1.0e-10_r8 .and. (soot_num+dst3_num) >= 1.0e-10_r8 .and. cldn > 0._r8) then
+
+    !if((tc(i,k).le.-35.0) .and. (supi(i,k).ge. 0.2) ) then ! use higher RHi threshold ?BG?
+    !120% is here taken as heterogeneous freezing limit
+    if((tc(i,k).le.-35.0) .and. (supi_cld.ge. 0.2) .and. (wbar1 .ge. 1.e-6)  ) then
+       !BG added wbar1>1e-6 for num stability (log of small number->problems)
+
+       A = -1.4938 * log(ndust) + 12.884
+       B = -10.41  * log(ndust) - 67.69
+
+       regm = 0.8 * (A * log(wbar1) ) + B !BGBGBGGB
+
+       if( (tc(i,k).lt.-40. .and. wbar1.gt.1.) &
+            .OR. (tc(i,k).lt.regm-5.) ) then
+          ! Homogeneous nucleation only
+          call hf(tc(i,k),wbar1,relhum(i,k),nsulf,nihf)
+          niimm=0.
+          nidep=0.
+
+          if (use_preexisting_ice) then
+             if (nihf.gt.1e-3) then ! hom occur,  add preexisting ice
+                niimm=min(ndust,Ni_preice*1e-6)       ! assuming ndust freeze first
+                nihf=nihf + Ni_preice*1e-6 - niimm   !all in cm-3 units
+             endif
+             nihf=nihf*fhom
+             n1=nihf+niimm
+          else
+             n1=nihf
+          end if !preex
+
+       else ! either heterogeneous-only nucleation or het-hom competition
+
+          if (tc(i,k) .gt. regm) then
+             ! heterogeneous nucleation only, following Liu et al., 2007, eq 10.
+             !   Note: it depends on INP number and W!
+
+             call hetero(tc(i,k),wbar2,ndust,niimm,nidep) 
+             if (use_preexisting_ice) then
+                if (niimm .gt. 1e-6) then ! het freezing occur, add preexisting ice
+                   niimm = niimm + Ni_preice*1e-6
+                   niimm = min(ndust, niimm)        ! niimm < ndust
+                end if
+             end if !preex
+             nihf=0.
+             n1=niimm+nidep
+
+          else
+             ! transition between homogeneous and heterogeneous: interpolate in-between
+
+             call hf(regm-5.,wbar1,relhum(i,k),nsulf,nihf)
+             call hetero(regm,wbar2,ndust,niimm,nidep) !BG the way I programmed it, nidep is 0 by definition
+
+             if (use_preexisting_ice) then
+                nihf = nihf*fhom
+             end if
+
+             if (nihf .le. (niimm+nidep)) then
+                n1 = nihf
+             else
+                n1=(niimm+nidep)*((niimm+nidep)/nihf)**((tc(i,k)-regm)/5.)
+             endif
+
+             if (use_preexisting_ice) then
+                if (n1 .gt. 1e-3) then   ! add preexisting ice
+                   n1    = n1 + Ni_preice*1e-6
+                   niimm = min(ndust, n1)  ! assuming all ndust freezing earlier than hom  !!
+                   nihf  = n1 - niimm
+                else
+                   n1    = 0.
+                   niimm = 0.
+                   nihf  = 0.
+                endif
+             end if
+
+          end if ! if heterogeneous-only nucleation
+
+       end if ! if homogeneous-only nucleation
+       ni = n1 !number of newly-nucleated ice crystals [cm-3]
+
+    end if !((tc(i,k).le.-35.0) .and. (supi(i,k).ge. 0.2) .and. (wbar1 .ge. 1.e-6)  )
+
+   dum = ni*1.e+6*inv_rho(i,k) !from cm-3 to m-3 to kg-1 air
+   dum = min(dum,80.e+6*inv_rho(i,k)*SCF(k)) !limit ni_max to 80000 per L or 80/cc
+
+   if(use_preexisting_ice) then
+      N_nuc =max(0.,(dum-sum(nitot(i,k,:)))*odt)
+   else
+      !BG I think there is no logic behind the upper statement in case we do "real" freezing. 
+      !   It may be reasonable for Meyers/Cooper parameterization, but not here...in my understanding!!!
+      !BG changed therefore to:  #odt = inverse model timestep 
+      !=> we want to get a rate of nucleation /second here
+      N_nuc = dum*odt
+   end if
+
+   if (N_nuc.ge.1.e-20) then
+
+      !BG Q_nuc = max(0.,(dum-sum(nitot(i,k,:)))*mi0*odt)
+     Q_nuc = dum*mi0*odt !BG changed!!!
+     if (nCat>1) then
+             if (frzmodes) then !BG freezing separate category separate source
+                iice_dest=5   !LP with preex ice hom+het freezing= cat 5 (TO DO: separate HET FRZ????) 
+             else
+               !determine destination ice-phase category:
+               dum1  = 900.     !density of new ice
+               D_new = ((Q_nuc*6.)/(pi*dum1*N_nuc))**thrd
+               call icecat_destination(qitot(i,k,:)*iSCF(k),diam_ice(i,k,:),D_new,deltaD_init,iice_dest)
+
+               if (global_status /= STATUS_OK) return
+             endif !BG, frzmodes
+     else !nCat=1
+         iice_dest = 1
+     endif
+
+     het_frac = (niimm+nidep)/(niimm+nidep+nihf)
+     qinuc2(iice_dest) = het_frac*Q_nuc !BG no multiplication with inverse model timestep odt, done above already
+     ninuc2(iice_dest) = het_frac*N_nuc
+     qinuc3(iice_dest) = (1.-het_frac)*Q_nuc !BG no multiplication with inverse model timestep odt, done above already
+     ninuc3(iice_dest) = (1.-het_frac)*N_nuc
+
+  endif ! if(N_nuc > 1e-20)
+
+end if !new_lp_frz 
+
+  ! ===== BEGIN SENSITIVITY STUDIES ==========
+  !  The Mohler et al and homogeneous-freezing-only Liu & Penner
+  !    options are included for sensitivity studies.
+  if (enable_cirrus_mohler_ice_nucleation) then
+     ! 2.) deposition/condensation-freezing nucleation for CIRRUS
+     ! following Mohler et al., 2006 lab results for dust deposition freezing
+     if (t(i,k) .lt. 220.15) then
+        scrit=0.1 !critical supersaturation
+     else
+        scrit=0.2
+     endif
+
+     if ( (t(i,k).lt.236.15) .and. (supi(i,k).ge. scrit) ) then
+
+        dum = ndust *1e6*inv_rho(i,k) !from /cm3 to kg-1 !assume some small INP/dust concentration, say 2/L which all freeze by deposition freezing
+        dum = min(dum,100.e3*inv_rho(i,k)*SCF(k)) !max to 100/liter
+        N_nuc =max(0.,(dum-sum(nitot(i,k,:)))*odt)
+
+        if (N_nuc.ge.1.e-20) then
+           Q_nuc = max(0.,(dum-sum(nitot(i,k,:)))*mi0*odt)
+           if (nCat>1) then
+             if (frzmodes) then !BG freezing separate category separate source
+                iice_dest=7   !dust het frz in cirrus = Cat 7
+             else
+               !determine destination ice-phase category:
+               dum1  = 900.     !density of new ice
+               D_new = ((Q_nuc*6.)/(pi*dum1*N_nuc))**thrd
+               call icecat_destination(qitot(i,k,:)*iSCF(k),diam_ice(i,k,:),D_new,deltaD_init,iice_dest)
+
+               if (global_status /= STATUS_OK) return
+             endif !BG, frzmodes
+           else !nCat=1
+              iice_dest = 1
+           endif
+
+           qinuc2(iice_dest) = Q_nuc
+           ninuc2(iice_dest) = N_nuc
+
+        endif !N_nuc .ge. 1e-20
+
+     endif !(t(i,k).lt.236.15 .and. supi(i,k).ge.0.05)
+  end if ! (enable_cirrus_mohler_ice_nucleation)
+
+  if (enable_lphom_ice_nucleation) then
+     !3.) HOM nucleation by using Liu and Penner, 2005 => ONLY HOMOG NUCLEATION!!!
+     if ( (t(i,k).lt.236.15)  .and. (supi_cld.ge. 0.42)) then !added some very conservative supi condition not to always go in that loop
+        call hf(tc(i,k),uzpl(i,k),relhum(i,k),nsulf,nihf)
+
+        dum = nihf*1.e+6*inv_rho(i,k) !from cm-3 to m-3 to kg-1 air
+        dum = min(dum,80000.e+3*inv_rho(i,k)*SCF(k)) !set max to 80000 per L or 80/cc
+        N_nuc =max(0.,(dum-sum(nitot(i,k,:)))*odt)
+
+        if (N_nuc.ge.1.e-20) then
+           Q_nuc = max(0.,(dum-sum(nitot(i,k,:)))*mi0*odt)
+           if (nCat>1) then
+             if (frzmodes) then !BG freezing separate category separate source
+                iice_dest=5  !LP scheme Hom freezing ONLY in cirrus= cat 5
+             else
+               !determine destination ice-phase category:
+               dum1  = 900.     !density of new ice
+               D_new = ((Q_nuc*6.)/(pi*dum1*N_nuc))**thrd
+               call icecat_destination(qitot(i,k,:)*iSCF(k),diam_ice(i,k,:),D_new,deltaD_init,iice_dest)
+
+               if (global_status /= STATUS_OK) return
+             endif !BG, frzmodes
+           else !nCat=1
+              iice_dest = 1
+           endif
+
+           qinuc3(iice_dest) = Q_nuc
+           ninuc3(iice_dest) = N_nuc
+        endif ! if(N_nuc > 1e-20)
+
+     endif !(t(i,k).lt.236.15)  .and. (supi(i,k).ge. 0.42) !hom freezing in cirrus - liu penner
+  endif ! (enable_lphom_ice_nucleation)
+
+  ! ===== END SENSITIVITY STUDIES ==========
+
+endif ! iIceNucleationScheme options
+
+! For sensitivity studies switching off flavors of ice nucleation
+if (no_ice_nucleation .or. no_het_ice_nucleation) then
+   qinuc(:) = 0.
+   ninuc(:) = 0.
+   qinuc2(:) = 0.
+   ninuc2(:) = 0.
+end if
+if (no_ice_nucleation) then
+   qinuc3(:) = 0.
+   ninuc3(:) = 0.
+end if
 
 !.................................................................
 ! droplet activation
@@ -2892,8 +3463,9 @@ END subroutine p3_init
           dumqvs = qv_sat(t(i,k),pres(i,k),0)
           dqsdt = xxlv(i,k)*dumqvs/(rv*t(i,k)*t(i,k))
           ab    = 1. + dqsdt*xxlv(i,k)*inv_cp
-          dum   = min(dum,(Qv_cld(k)-dumqvs)/ab)  ! limit overdepletion of supersaturation
-          qcnuc = max(0.,dum*odt*SCF(k))  !bloss(2021-01): Bug fix to prevent qcnuc<0
+          !dum   = min(dum,(Qv_cld(k)-dumqvs)/ab)  ! limit overdepletion of supersaturation !ABS commenting out at Peters suggestion
+          dum = max(0., min(dum,(Qv_cld(k)-dumqvs)/ab)) !ABS added at Peters suggestion
+          qcnuc = dum*odt*SCF(k)
        endif
 
        if (log_predictNc) then
@@ -2971,7 +3543,9 @@ END subroutine p3_init
                 dum1  = 39.36 + (nc(i,k)*iSCF(k)*1.e-6*rho(i,k)-100.)*(30.72-39.36)*5.e-3
                 qcaut = dum+(mu_c(i,k)-5.)*(dum1-dum)*0.1
               ! 1000/rho is for conversion from g cm-3/s to kg/kg
-                qcaut = exp(qcaut)*(1.e-3*rho(i,k)*qc(i,k)*iSCF(k))**4.7*1000.*inv_rho(i,k)*SCF(k)
+!               qcaut = exp(qcaut)*(1.e-3*rho(i,k)*qc(i,k)*iSCF(k))**4.7*1000.*inv_rho(i,k)*SCF(k)
+                qcaut = dexp(dble(qcaut))*(1.e-3*rho(i,k)*qc(i,k)*iSCF(k))**4.7*1000.*   &
+                        inv_rho(i,k)*SCF(k)
              endif
              ncautc = 7.7e+9*qcaut
 
@@ -3065,7 +3639,8 @@ END subroutine p3_init
           if (dum2.lt.dum1) then
              dum = 1.
           else if (dum2.ge.dum1) then
-             dum = 2.-exp(2300.*(dum2-dum1))
+!            dum = 2.-exp(2300.*(dum2-dum1))
+             dum = 2.-dexp(dble(2300.*(dum2-dum1)))
           endif
 
           if (iparam.eq.1.) then
@@ -3102,6 +3677,7 @@ END subroutine p3_init
           ratio = min(1.,ratio)
           qcevp = qcevp*ratio
           qrevp = qrevp*ratio
+          nrevp = nrevp*ratio
        endif
 
 
@@ -3113,14 +3689,20 @@ END subroutine p3_init
 
        dumqvi = qv_sat(t(i,k),pres(i,k),1)
        qdep_satadj = (qv(i,k)-dumqvi)/(1.+xxls(i,k)**2*dumqvi/(cp*rv*t(i,k)**2))*odt
-       tmp1 = sum(qidep)+sum(qinuc)
+       tmp1 = sum(qidep)+sum(qinuc)+sum(qinuc2)+sum(qinuc3) !BG added qinuc2 and 3
        if (tmp1.gt.0. .and. tmp1.gt.qdep_satadj) then
           ratio = max(0.,qdep_satadj)/tmp1
           ratio = min(1.,ratio)
           qidep = qidep*ratio
           qinuc = qinuc*ratio
+          qinuc2= qinuc2*ratio
+          qinuc3= qinuc3*ratio
        endif
-       qisub  = qisub*min(1.,max(0.,-qdep_satadj)/max(sum(qisub), 1.e-20))  !optimized (avoids IF(qisub.gt.0.) )
+       do iice = 1,nCat
+          dum = max(qisub(iice),1.e-20)
+          qisub(iice)  = qisub(iice)*min(1.,max(0.,-qdep_satadj)/max(sum(qisub), 1.e-20))  !optimized (avoids IF(qisub.gt.0.) )
+          nisub(iice)  = nisub(iice)*min(1.,qisub(iice)/dum)
+       enddo
       !qchetc = qchetc*min(1.,qc(i,k)*odt/max(sum(qchetc),1.e-20))  !currently not used
       !qrhetc = qrhetc*min(1.,qr(i,k)*odt/max(sum(qrhetc),1.e-20))  !currently not used
    !==
@@ -3156,8 +3738,8 @@ END subroutine p3_init
 
 ! ice
        do iice = 1,nCat
-          sinks   = (qisub(iice)+qimlt(iice))*dt
-          sources = qitot(i,k,iice) + (qidep(iice)+qinuc(iice)+qrcol(iice)+qccol(iice)+  &
+          sinks   = (qisub(iice)+qimlt(iice))*dt  !BG added qinuc2 and qinuc3
+          sources = qitot(i,k,iice) + (qidep(iice)+qinuc(iice)+qinuc2(iice)+qinuc3(iice)+qrcol(iice)+qccol(iice)+  &
                     qrhetc(iice)+qrheti(iice)+qchetc(iice)+qcheti(iice)+qrmul(iice))*dt
           do catcoll = 1,nCat
             !category interaction leading to source for iice category
@@ -3206,14 +3788,14 @@ END subroutine p3_init
 
           dum             = (qrcol(iice)+qccol(iice)+qrhetc(iice)+qrheti(iice)+          &
                             qchetc(iice)+qcheti(iice)+qrmul(iice))*dt
-          qitot(i,k,iice) = qitot(i,k,iice) + (qidep(iice)+qinuc(iice))*dt + dum
+          qitot(i,k,iice) = qitot(i,k,iice) + (qidep(iice)+qinuc(iice)+qinuc2(iice)+qinuc3(iice))*dt + dum !BG added qinuc2/3
           qirim(i,k,iice) = qirim(i,k,iice) + dum
           birim(i,k,iice) = birim(i,k,iice) + (qrcol(iice)*inv_rho_rimeMax+qccol(iice)/  &
                             rhorime_c(iice)+(qrhetc(iice)+qrheti(iice)+qchetc(iice)+     &
-                            qcheti(iice)+qrmul(iice))*inv_rho_rimeMax)*dt
-          nitot(i,k,iice) = nitot(i,k,iice) + (ninuc(iice)-nimlt(iice)-nisub(iice)-      &
+                            qcheti(iice)+qrmul(iice))*inv_rho_rimeMax)*dt    
+          nitot(i,k,iice) = nitot(i,k,iice) + (ninuc(iice)+ninuc2(iice)+ninuc3(iice)-nimlt(iice)-nisub(iice)-      &
                             nislf(iice)+nrhetc(iice)+nrheti(iice)+nchetc(iice)+          &
-                            ncheti(iice)+nimul(iice))*dt
+                            ncheti(iice)+nimul(iice))*dt !BG added ninuc2/3
 
           interactions_loop: do catcoll = 1,nCat
         ! add ice-ice category interaction collection tendencies
@@ -3246,9 +3828,7 @@ END subroutine p3_init
              birim(i,k,iice) = 0.
           endif
 
-        ! densify under wet growth
-        ! -- to be removed post-v2.1.  Densification automatically happens
-        !    during wet growth due to parameterized rime density --
+        ! densify ice during wet growth (assume total soaking)
           if (log_wetgrowth(iice)) then
              qirim(i,k,iice) = qitot(i,k,iice)
              birim(i,k,iice) = qirim(i,k,iice)*inv_rho_rimeMax
@@ -3263,9 +3843,13 @@ END subroutine p3_init
 
           qv(i,k) = qv(i,k) + (-qidep(iice)+qisub(iice)-qinuc(iice))*dt
 
-          th(i,k) = th(i,k) + th(i,k)/t(i,k)*((qidep(iice)-qisub(iice)+qinuc(iice))*     &
-                              xxls(i,k)*inv_cp +(qrcol(iice)+qccol(iice)+qchetc(iice)+   &
-                              qcheti(iice)+qrhetc(iice)+qrheti(iice)-qimlt(iice))*       &
+        ! Update theta. Note temperature is not updated here even though it is used below for
+        ! the homogeneous freezing threshold. This is done for simplicity - the error will be
+        ! very small and the homogeneous temp. freezing threshold is approximate anyway.
+          th(i,k) = th(i,k) + invexn(i,k)*((qidep(iice)-qisub(iice)+qinuc(iice))*      &
+                              xxls(i,k)*inv_cp +(qrcol(iice)+qccol(iice)+qchetc(iice)+ &
+                              qcheti(iice)+qrhetc(iice)+qrheti(iice)+                  &
+                              qrmul(iice)-qimlt(iice))*                                &
                               xlf(i,k)*inv_cp)*dt
 
        enddo iice_loop2
@@ -3287,14 +3871,18 @@ END subroutine p3_init
        endif
 
        qv(i,k) = qv(i,k) + (-qcnuc-qccon-qrcon+qcevp+qrevp)*dt
-       th(i,k) = th(i,k) + th(i,k)/t(i,k)*((qcnuc+qccon+qrcon-qcevp-qrevp)*xxlv(i,k)*    &
+
+      ! Update theta. Note temperature is not updated here even though it is used below for
+      ! the homogeneous freezing threshold. This is done for simplicity - the error will be
+      ! very small and the homogeneous temp. freezing threshold is approximate anyway.
+       th(i,k) = th(i,k) + invexn(i,k)*((qcnuc+qccon+qrcon-qcevp-qrevp)*xxlv(i,k)*    &
                  inv_cp)*dt
    !==
 
      ! clipping for small hydrometeor values
        if (qc(i,k).lt.qsmall) then
           qv(i,k) = qv(i,k) + qc(i,k)
-          th(i,k) = th(i,k) - th(i,k)/t(i,k)*qc(i,k)*xxlv(i,k)*inv_cp
+          th(i,k) = th(i,k) - invexn(i,k)*qc(i,k)*xxlv(i,k)*inv_cp
           qc(i,k) = 0.
           nc(i,k) = 0.
        else
@@ -3303,7 +3891,7 @@ END subroutine p3_init
 
        if (qr(i,k).lt.qsmall) then
           qv(i,k) = qv(i,k) + qr(i,k)
-          th(i,k) = th(i,k) - th(i,k)/t(i,k)*qr(i,k)*xxlv(i,k)*inv_cp
+          th(i,k) = th(i,k) - invexn(i,k)*qr(i,k)*xxlv(i,k)*inv_cp
           qr(i,k) = 0.
           nr(i,k) = 0.
        else
@@ -3313,7 +3901,7 @@ END subroutine p3_init
        do iice = 1,nCat
           if (qitot(i,k,iice).lt.qsmall) then
              qv(i,k) = qv(i,k) + qitot(i,k,iice)
-             th(i,k) = th(i,k) - th(i,k)/t(i,k)*qitot(i,k,iice)*xxls(i,k)*inv_cp
+             th(i,k) = th(i,k) - invexn(i,k)*qitot(i,k,iice)*xxls(i,k)*inv_cp
              qitot(i,k,iice) = 0.
              nitot(i,k,iice) = 0.
              qirim(i,k,iice) = 0.
@@ -3327,45 +3915,90 @@ END subroutine p3_init
 
 !---------------------------------------------------------------------------------
 
-555    continue
-
 !SAM additions begin
 
-qcrfrz = qinuc+qchetc+qcheti+qrhetc+qrheti +qchomi +qrhomi!BG sum of all freezing of cloud drops and rain [mass]
-ncrfrz = ninuc+nchetc+ncheti+nrhetc+nrheti +nchomi +nrhomi!BG sum of all freezing of cloud drops and rain [number]
+       !bloss: REMOVE homogeneous freezing from this since it is done separately
+qcrfrz = qinuc+qchetc+qcheti+qrhetc+qrheti  !+ qinuc2+qinuc3 !BG sum of all freezing of cloud drops and rain [mass]
+ncrfrz = ninuc+nchetc+ncheti+nrhetc+nrheti  !+ ninuc2+ninuc3 !BG sum of all freezing of cloud drops and rain [number]
 
 !BG add accumulation of microphysical process rates here [in main loop as rates are 1dim or in iice function]
  if (do_accumulate_micro_proc_rates) then
     !bloss: Accumulate microphysics process rates
     idx = 0
-    !idx = idx + 1
+    !ABS making some changes here to include some warm cloud process rates
+    idx = idx + 1
     ! warm cloud processes -> not in output, currently
     !micro_proc_rates(i,k,idx) = micro_proc_rates(i,k,idx) + qrcon ! rain condensation [kg/kg/s]
     !idx = idx + 1
-    !micro_proc_rates(i,k,idx) = micro_proc_rates(i,k,idx) + qccol(1) ! collection of cloud water by ice [kg/kg/s]
+    !micro_proc_rates(i,k,idx) = micro_proc_rates(i,k,idx) + qcacc ! cloud droplet accretion by rain [kg/kg/s] ABS added
     !idx = idx + 1
-    !micro_proc_rates(i,k,idx) = micro_proc_rates(i,k,idx) + qwgrth(1) ! wet growth rate [kg/kg/s]
-    idx = idx + 1
-    micro_proc_rates(i,k,idx) = micro_proc_rates(i,k,idx) + qidep(1) ! vapor deposition on ice [kg/kg/s]
+    !micro_proc_rates(i,k,idx) = micro_proc_rates(i,k,idx) + qcaut ! cloud droplet autoconversion to rain [kg/kg/s] ABS added
     !idx = idx + 1
-    !micro_proc_rates(i,k,idx) = micro_proc_rates(i,k,idx) + qrcol(1) ! collection rain mass by ice [kg/kg/s]
+    !micro_proc_rates(i,k,idx) = micro_proc_rates(i,k,idx) + qccon ! cloud droplet condensation [kg/kg/s] ABS added
+    !idx = idx + 1
+    !micro_proc_rates(i,k,idx) = micro_proc_rates(i,k,idx) + qcnuc ! activation of cloud droplets from CCN [kg/kg/s] ABS added
+    !idx = idx + 1
+    !micro_proc_rates(i,k,idx) = micro_proc_rates(i,k,idx) + qrevp ! rain evaporation [kg/kg/s] ABS added
+    !idx = idx + 1
+    !micro_proc_rates(i,k,idx) = micro_proc_rates(i,k,idx) + qcevp ! cloud droplet  evaporation [kg/kg/s] ABS added
+    !idx = idx + 1
+    !micro_proc_rates(i,k,idx) = micro_proc_rates(i,k,idx) + SUM(qccol(:)) ! collection of cloud water by ice [kg/kg/s]
+    !idx = idx + 1
+    !micro_proc_rates(i,k,idx) = micro_proc_rates(i,k,idx) + SUM(qwgrth(:)) ! wet growth rate [kg/kg/s]
+    !idx = idx + 1
+    micro_proc_rates(i,k,idx) = micro_proc_rates(i,k,idx) + SUM(qidep(:)) ! vapor deposition on ice [kg/kg/s]
     idx = idx + 1
-    micro_proc_rates(i,k,idx) = micro_proc_rates(i,k,idx) + qisub(1) ! sublimation of ice [kg/kg/s]
+    !micro_proc_rates(i,k,idx) = micro_proc_rates(i,k,idx) + SUM(qrcol(:)) ! collection of rain mass by  ice [kg/kg/s]
+    !idx = idx + 1
+    micro_proc_rates(i,k,idx) = micro_proc_rates(i,k,idx) + SUM(qisub(:)) ! sublimation of ice [kg/kg/s]
     idx = idx + 1
-    micro_proc_rates(i,k,idx) = micro_proc_rates(i,k,idx) + qimlt(1) ! melting of ice [kg/kg/s]
+    micro_proc_rates(i,k,idx) = micro_proc_rates(i,k,idx) + SUM(qimlt(:)) ! melting of ice [kg/kg/s]
+    idx = idx + 1 !n15 = mixed-phase frz
+    micro_proc_rates(i,k,idx) = micro_proc_rates(i,k,idx) + SUM(qcrfrz(:)) ! freezing of cloud droplets (qinuc + qchetc + qcheti) and rain (qrhti+qrhetc) !BG
+    idx = idx + 1 !n16 =. in situ
+    micro_proc_rates(i,k,idx) = micro_proc_rates(i,k,idx) + SUM(qinuc(:)) ! deposition/condensation freezing nuc [kg/kg/s] ABS added but not sure what it is -- Myers/Cooper mixed-phase freezing
     idx = idx + 1
-    micro_proc_rates(i,k,idx) = micro_proc_rates(i,k,idx) + qcrfrz(1) ! freezing of cloud droplets (qinuc + qchetc + qcheti) and rain (qrhti+qrhetc) !BG
-    !number rates
+    micro_proc_rates(i,k,idx) = micro_proc_rates(i,k,idx) + SUM(qinuc2(:)) ! contact freezing before (turned off) so now it's in-situ freezing in cirrus
     idx = idx + 1
-    micro_proc_rates(i,k,idx) = micro_proc_rates(i,k,idx) + nimlt(1) ! melting of ice [#/kg]
+    micro_proc_rates(i,k,idx) = micro_proc_rates(i,k,idx) + SUM(qinuc3(:))! het/homogeneous nucleation competition as in Liu & Penner
     idx = idx + 1
-    micro_proc_rates(i,k,idx) = micro_proc_rates(i,k,idx) + nisub(1) ! sublimation of ice [#/kg]
+    !micro_proc_rates(i,k,idx) = micro_proc_rates(i,k,idx) + SUM(qcheti(:)) ! immersion freezing of cloud droplets !ABS
+    !idx = idx + 1
+    !micro_proc_rates(i,k,idx) = micro_proc_rates(i,k,idx) + SUM(qrhetc(:)) ! contact freezing of rain !ABS
+    !idx = idx + 1
+    !micro_proc_rates(i,k,idx) = micro_proc_rates(i,k,idx) + SUM(qrheti(:)) ! immersion freezing of rain !ABS
+    !idx = idx + 1
+    !micro_proc_rates(i,k,idx) = micro_proc_rates(i,k,idx) + SUM(qcshd(:)) ! source of rain mass due to colling/wet growth and shedding ABS added
+    !idx = idx + 1
+    !micro_proc_rates(i,k,idx) = micro_proc_rates(i,k,idx) + SUM(qcmul(:)) ! rime-splintering of cloud water ABS added
+    !idx = idx + 1
+    !micro_proc_rates(i,k,idx) = micro_proc_rates(i,k,idx) + SUM(qrmul(:)) ! rime-splintering of rain ABS added
+    !idx = idx + 1
+  
+    !BG 3d number rates, focused on ice/freezing
+    micro_proc_rates(i,k,idx) = micro_proc_rates(i,k,idx) + SUM(ninuc(:))  !(some sort of) deposition freezing [mixed-phase]
     idx = idx + 1
-    micro_proc_rates(i,k,idx) = micro_proc_rates(i,k,idx) + nislf(1) ! change in ice number from collection within a category [#/kg]
+    micro_proc_rates(i,k,idx) = micro_proc_rates(i,k,idx) + SUM(ninuc2(:)) !cirrus freezing from Mohler (if enabled) [cirrus]
     idx = idx + 1
-    micro_proc_rates(i,k,idx) = micro_proc_rates(i,k,idx) + ncrfrz(1) ! number freezing of cloud droplets (qinuc + qchetc + qcheti) and rain (qrhti+qrhetc) !BG
+    micro_proc_rates(i,k,idx) = micro_proc_rates(i,k,idx) + SUM(ninuc3(:)) !cirrus freezing from Liu and Penner HOM+HET or only HOM [cirrus]  
+    idx = idx + 1
+    micro_proc_rates(i,k,idx) = micro_proc_rates(i,k,idx) + SUM(ncheti(:)) !immersion freezing of cloud droplets [mixed-phase]
+    idx = idx + 1
+    micro_proc_rates(i,k,idx) = micro_proc_rates(i,k,idx) + SUM(nrheti(:)) !immersion freezing of rain [mixed phase]
+    idx = idx + 1
+    micro_proc_rates(i,k,idx) = micro_proc_rates(i,k,idx) + SUM(nimul(:)) !multiplication of ice by rime splintering/Hallet-Mossop, enabled only with multiple cat [mixed phase]
+    idx = idx + 1
+    micro_proc_rates(i,k,idx) = micro_proc_rates(i,k,idx) + SUM(nimlt(:)) ! melting of ice [#/m3]
+    idx = idx + 1
+    micro_proc_rates(i,k,idx) = micro_proc_rates(i,k,idx) + SUM(nisub(:)) ! sublimation of ice [#/m3] I think all in units /s due to multipl with odt
+    idx = idx + 1
+    micro_proc_rates(i,k,idx) = micro_proc_rates(i,k,idx) + SUM(nislf(:)) ! change in ice number from collection within a category [#/m3]
+    fidx = idx !final idx
 endif
 !SAM additions end
+
+555    continue
+
     enddo k_loop_main
 
     !NOTE: At this point, it is possible to have negative (but small) nc, nr, nitot.  This is not
@@ -3604,19 +4237,20 @@ endif
                 call find_lookupTable_indices_3(dumii,dumjj,dum1,rdumii,rdumjj,inv_dum3, &
                                         mu_r(i,k),lamr(i,k))
                 !mass-weighted fall speed:
-                dum1 = vm_table(dumii,dumjj)+(rdumii-real(dumii))*inv_dum3*              &
+                dum1 = vm_table(dumii,dumjj)+(rdumii-real(dumii))*                       &
                        (vm_table(dumii+1,dumjj)-vm_table(dumii,dumjj))         !at mu_r
-                dum2 = vm_table(dumii,dumjj+1)+(rdumii-real(dumii))*inv_dum3*            &
+                dum2 = vm_table(dumii,dumjj+1)+(rdumii-real(dumii))*                     &
                        (vm_table(dumii+1,dumjj+1)-vm_table(dumii,dumjj+1))   !at mu_r+1
+
                 V_qr(k) = dum1 + (rdumjj-real(dumjj))*(dum2-dum1)         !interpolated
                 V_qr(k) = V_qr(k)*rhofacr(i,k)               !corrected for air density
 
                 ! number-weighted fall speed:
-                dum1 = vn_table(dumii,dumjj)+(rdumii-real(dumii))*inv_dum3*              &
+                dum1 = vn_table(dumii,dumjj)+(rdumii-real(dumii))*                       &
                        (vn_table(dumii+1,dumjj)-vn_table(dumii,dumjj))        !at mu_r
-
-                dum2 = vn_table(dumii,dumjj+1)+(rdumii-real(dumii))*inv_dum3*            &
+                dum2 = vn_table(dumii,dumjj+1)+(rdumii-real(dumii))*                     &
                        (vn_table(dumii+1,dumjj+1)-vn_table(dumii,dumjj+1))    !at mu_r+1
+
                 V_nr(k) = dum1+(rdumjj-real(dumjj))*(dum2-dum1)            !interpolated
                 V_nr(k) = V_nr(k)*rhofacr(i,k)                !corrected for air density
 
@@ -3757,6 +4391,24 @@ endif
                   !V_zit(k) = f1pr19*rhofaci(i,k)     !moment6-weighted fall speed (with density factor)
                  !==
 
+                   doSizeDependentIceFallFudge: if(doSizeDependentIceFallFudge) then
+                      IceMassRadius = (qitot(i,k,iice) / (4. * piov3 * 916.7 * nitot(i,k,iice) ) ) **(1./3.)
+
+                      icefall_scale = 1.
+                      if(IceMassRadius.lt.60.e-6) then
+                         tmp_xx = MAX(0., MIN(1., (IceMassRadius - 25.e-6) / (75.e-6 - 25.e-6) ) )
+                         icefall_scale = icefall_fudge_small + tmp_xx*(icefall_fudge_medium - icefall_fudge_small)
+                      else
+                         tmp_xx = MAX(0., MIN(1., (IceMassRadius - 75.e-6) / (150.e-6 - 75.e-6) ) )
+                         icefall_scale = icefall_fudge_medium + tmp_xx*(icefall_fudge_large - icefall_fudge_medium)
+                      end if
+!bloss                      write(*,995) qitot(i,k,iice), nitot(i,k,iice), 1.e6*IceMassRadius, tmp_xx, icefall_scale
+995                   format('qitot/nitot/Rice(um)/tmp_xx/icefall_scale ',2e12.4,3F10.3)
+
+                      V_qit(k) = V_qit(k)*icefall_scale
+                      V_nit(k) = V_nit(k)*icefall_scale
+                   end if doSizeDependentIceFallFudge
+                      
                 endif qi_notsmall_i1
 
                 Co_max = max(Co_max, V_qit(k)*dt_left*inv_dzq(i,k))
@@ -3804,10 +4456,10 @@ endif
 
              !Guangxing Lin/bloss/SAM: output all ice sedimentation tendencies using stend
 !bloss             qitsten(i,k) = qitsten(i,k) + fluxdiv_qit*inv_rho(i,k) !kg/kg/s
-             stend(i,k,iqit) = stend(i,k,iqit) + fluxdiv_qit*inv_rho(i,k)*dt_sub/dt !kg/kg/s
-             stend(i,k,iqir) = stend(i,k,iqir) + fluxdiv_qir*inv_rho(i,k)*dt_sub/dt !kg/kg/s
-             stend(i,k,iqib) = stend(i,k,iqib) + fluxdiv_bir*inv_rho(i,k)*dt_sub/dt !m3/kg/s
-             stend(i,k,inci) = stend(i,k,inci) + fluxdiv_nit*inv_rho(i,k)*dt_sub/dt !#/kg/s
+             stend(i,k,iqit(iice)) = stend(i,k,iqit(iice)) + fluxdiv_qit*inv_rho(i,k)*dt_sub/dt !kg/kg/s
+             stend(i,k,iqir(iice)) = stend(i,k,iqir(iice)) + fluxdiv_qir*inv_rho(i,k)*dt_sub/dt !kg/kg/s
+             stend(i,k,iqib(iice)) = stend(i,k,iqib(iice)) + fluxdiv_bir*inv_rho(i,k)*dt_sub/dt !m3/kg/s
+             stend(i,k,inci(iice)) = stend(i,k,inci(iice)) + fluxdiv_nit*inv_rho(i,k)*dt_sub/dt !#/kg/s
 
              do k = k_qxtop-kdir,k_temp,-kdir
                 !-- compute flux divergence
@@ -3825,10 +4477,10 @@ endif
 
                 !Guangxing Lin/bloss/SAM: output all ice sedimentation tendencies using stend
 !bloss                qitsten(i,k) = qitsten(i,k) + fluxdiv_qit*inv_rho(i,k) !kg/kg/s
-                stend(i,k,iqit) = stend(i,k,iqit) + fluxdiv_qit*inv_rho(i,k)*dt_sub/dt !kg/kg/s
-                stend(i,k,iqir) = stend(i,k,iqir) + fluxdiv_qir*inv_rho(i,k)*dt_sub/dt !kg/kg/s
-                stend(i,k,iqib) = stend(i,k,iqib) + fluxdiv_bir*inv_rho(i,k)*dt_sub/dt !m3/kg/s
-                stend(i,k,inci) = stend(i,k,inci) + fluxdiv_nit*inv_rho(i,k)*dt_sub/dt !#/kg/s
+                stend(i,k,iqit(iice)) = stend(i,k,iqit(iice)) + fluxdiv_qit*inv_rho(i,k)*dt_sub/dt !kg/kg/s
+                stend(i,k,iqir(iice)) = stend(i,k,iqir(iice)) + fluxdiv_qir*inv_rho(i,k)*dt_sub/dt !kg/kg/s
+                stend(i,k,iqib(iice)) = stend(i,k,iqib(iice)) + fluxdiv_bir*inv_rho(i,k)*dt_sub/dt !m3/kg/s
+                stend(i,k,inci(iice)) = stend(i,k,inci(iice)) + fluxdiv_nit*inv_rho(i,k)*dt_sub/dt !#/kg/s
              enddo
 
              dt_left = dt_left - dt_sub  !update time remaining for sedimentation
@@ -3845,7 +4497,8 @@ endif
 
 !------------------------------------------------------------------------------------------!
 
-
+! note: This debug check is commented since small negative qx,nx values are possible here
+!       (but get adjusted below).  If uncommented, caution in interpreting results.
 !     if (debug_on) call check_values(qv(i,:),T(i,:),qc(i,:),nc(i,:),qr(i,:),nr(i,:),      &
 !                          qitot(i,:,:),qirim(i,:,:),nitot(i,:,:),birim(i,:,:),i,it,       &
 !                          debug_ABORT,600)
@@ -3865,6 +4518,10 @@ endif
 
     k_loop_fz:  do k = kbot,ktop,kdir
 
+    !BG initalize here, where also rates computed!!!!
+    qcrfrz_hom=0.;   ncrfrz_hom=0. !BG added, sum of all freezing rates
+    qchomi  = 0.;  nchomi  = 0.; qrhomi=0.;  nrhomi=0. !BG added, for hom frz
+
     ! compute mean-mass ice diameters (estimated; rigorous approach to be implemented later)
        diam_ice(i,k,:) = 0.
        do iice = 1,nCat
@@ -3875,17 +4532,29 @@ endif
           endif
        enddo  !iice loop
 
-       if (qc(i,k).ge.qsmall .and. t(i,k).lt.233.15) then
-          Q_nuc = qc(i,k)
-          N_nuc = max(nc(i,k),nsmall)
-          if (nCat>1) then
-             !determine destination ice-phase category:
-             dum1  = 900.     !density of new ice
-             D_new = ((Q_nuc*6.)/(pi*dum1*N_nuc))**thrd
-             call icecat_destination(qitot(i,k,:)*iSCF(k),diam_ice(i,k,:),D_new,deltaD_init,     &
-                                  iice_dest)
-             if (global_status /= STATUS_OK) return
+       if (qc(i,k).ge.qsmall .and. t(i,k).lt.236.15) then !below -37 deg c freeze droplets
+          !BG
+          if (no_ice_nucleation .or. no_hom_ice_nucleation) then
+            Q_nuc = 0.
+            N_nuc = 0.
           else
+            Q_nuc = qc(i,k)
+            N_nuc = max(nc(i,k),nsmall)
+            
+          end if
+          !BG end
+          if (nCat>1) then
+             if (frzmodes) then !BG freezing separate category separate source
+                iice_dest=6  !HOM frz of cloud and rain= Cat 6
+             else
+               !determine destination ice-phase category:
+               dum1  = 900.     !density of new ice
+               D_new = ((Q_nuc*6.)/(pi*dum1*N_nuc))**thrd
+               call icecat_destination(qitot(i,k,:)*iSCF(k),diam_ice(i,k,:),D_new,deltaD_init,iice_dest)
+
+               if (global_status /= STATUS_OK) return
+             endif !BG, frzmodes
+          else !nCat=1
              iice_dest = 1
           endif
           qirim(i,k,iice_dest) = qirim(i,k,iice_dest) + Q_nuc
@@ -3896,22 +4565,52 @@ endif
           qc(i,k) = 0.  != qc(i,k) - Q_nuc
           nc(i,k) = 0.  != nc(i,k) - N_nuc
          !BG added for tendency output -> why not done as for het? no separate
-         !homfrz term? 
-          qchomi(iice_dest) = Q_nuc
-          nchomi(iice_dest) = N_nuc
+         !homfrz term?
+          !qchomi(iice_dest) = Q_nuc !BG test =0. !Q_nuc
+          !nchomi(iice_dest) = N_nuc !BG test =0. !N_nuc
+          !BG
+          if (no_ice_nucleation .or. no_hom_ice_nucleation) then
+            qchomi(iice_dest) = 0.
+            nchomi(iice_dest) = 0.
+          else
+            !if (Q_nuc .gt. 1e-12) then
+            !    print*,'nucleate,Q_nuc=',Q_nuc
+            !endif
+            !BG here needs to add multiplication with inv of model timestep: 
+            !old qchomi(iice_dest) = Q_nuc!?*odt
+            !old nchomi(iice_dest) = N_nuc!?*odt
+            qchomi(iice_dest) = Q_nuc*odt
+            nchomi(iice_dest) = N_nuc*odt
+          end if
+          !BG end
 
        endif
 
-       if (qr(i,k).ge.qsmall .and. t(i,k).lt.233.15) then
-          Q_nuc = qr(i,k)
-          N_nuc = max(nr(i,k),nsmall)
-          if (nCat>1) then
-             !determine destination ice-phase category:
-             dum1  = 900.     !density of new ice
-             D_new = ((Q_nuc*6.)/(pi*dum1*N_nuc))**thrd
-             call icecat_destination(qitot(i,k,:)*iSCF(k),diam_ice(i,k,:),D_new,deltaD_init,iice_dest)
-             if (global_status /= STATUS_OK) return
+       if (qr(i,k).ge.qsmall .and. t(i,k).lt.236.15) then
+
+          !BG
+          if (no_ice_nucleation .or. no_hom_ice_nucleation) then
+            Q_nuc = 0.
+            N_nuc = 0.
           else
+            Q_nuc = qr(i,k)
+            N_nuc = max(nr(i,k),nsmall)
+            !N_nuc = min(N_nuc,10.e+6*inv_rho(i,k)*SCF(k)) !BG set max at 10/cc
+          end if
+          !BG end
+
+          if (nCat>1) then
+             if (frzmodes) then !BG freezing separate category separate source
+                iice_dest=6  !hom frz of ice and rain, put together = Cat 6
+             else
+               !determine destination ice-phase category:
+               dum1  = 900.     !density of new ice
+               D_new = ((Q_nuc*6.)/(pi*dum1*N_nuc))**thrd
+               call icecat_destination(qitot(i,k,:)*iSCF(k),diam_ice(i,k,:),D_new,deltaD_init,iice_dest)
+
+               if (global_status /= STATUS_OK) return
+             endif !BG, frzmodes
+          else !nCat=1
              iice_dest = 1
           endif
           qirim(i,k,iice_dest) = qirim(i,k,iice_dest) + Q_nuc
@@ -3922,16 +4621,42 @@ endif
           qr(i,k) = 0.  ! = qr(i,k) - Q_nuc
           nr(i,k) = 0.  ! = nr(i,k) - N_nuc
 
-          qrhomi(iice_dest) = Q_nuc !BG
-          nrhomi(iice_dest) = N_nuc !BG
+          !qrhomi(iice_dest) = Q_nuc !BG
+          !nrhomi(iice_dest) = N_nuc !BG
+       !endif
+          !BG
+          if (no_ice_nucleation .or. no_hom_ice_nucleation) then
+            qrhomi(iice_dest) = 0.
+            nrhomi(iice_dest) = 0.
+          else
+            qrhomi(iice_dest) = Q_nuc
+            nrhomi(iice_dest) = N_nuc
+          end if
+          !BG end
+
        endif
+         qcrfrz_hom=SUM(qrhomi(:))+SUM(qchomi(:))
+         ncrfrz_hom=SUM(nrhomi(:))+SUM(nchomi(:))
+      !BG micro proc rates here as hom nucleation done only later than rest
+      if (do_accumulate_micro_proc_rates) then
+         idx= fidx !final idx from micro rates 10 !!! !BG A10
+         !idx=idx+1 
+         !micro_proc_rates(i,k,idx) = micro_proc_rates(i,k,idx) + SUM(qrhomi(:))+SUM(qchomi(:)) ! + SUM(qcrfrz_hom(:)) !instantaneous hom freezing of cloud drops and rain (security statement) !BG
+         !number rates =>total newly nucleation number
+         idx=idx+1
+         micro_proc_rates(i,k,idx) = micro_proc_rates(i,k,idx) + SUM(nrhomi(:))+SUM(nchomi(:)) !SUM(ncrfrz_hom(:)) !instantaneous hom freezing of cloud drops and rain (security statement) !BG
+
+      endif
+      !BG end
 
     enddo k_loop_fz
 
-    if (debug_on) call check_values(qv(i,:),T(i,:),qc(i,:),nc(i,:),qr(i,:),nr(i,:),       &
-                         qitot(i,:,:),qirim(i,:,:),nitot(i,:,:),birim(i,:,:),i,it,        &
-                         debug_ABORT,700)
-    if (global_status /= STATUS_OK) return
+! note: This debug check is commented since small negative qx,nx values are possible here
+!       (but get adjusted below).  If uncommented, caution in interpreting results.
+!     if (debug_on) call check_values(qv(i,:),T(i,:),qc(i,:),nc(i,:),qr(i,:),nr(i,:),       &
+!                          qitot(i,:,:),qirim(i,:,:),nitot(i,:,:),birim(i,:,:),i,it,        &
+!                          debug_ABORT,700)
+!     if (global_status /= STATUS_OK) return
 
 !...................................................
 ! final checks to ensure consistency of mass/number
@@ -3948,7 +4673,7 @@ endif
           pgam_out(i,k) = mu_c(i,k) !Guangxing Lin
        else
           qv(i,k) = qv(i,k)+qc(i,k)
-          th(i,k) = th(i,k)-th(i,k)/t(i,k)*qc(i,k)*xxlv(i,k)*inv_cp
+          th(i,k) = th(i,k)-invexn(i,k)*qc(i,k)*xxlv(i,k)*inv_cp
           qc(i,k) = 0.
           nc(i,k) = 0.
        endif
@@ -3977,7 +4702,7 @@ endif
           ze_rain(i,k) = max(ze_rain(i,k),1.e-22)
        else
           qv(i,k) = qv(i,k)+qr(i,k)
-          th(i,k) = th(i,k)-th(i,k)/t(i,k)*qr(i,k)*xxlv(i,k)*inv_cp
+          th(i,k) = th(i,k)-invexn(i,k)*qr(i,k)*xxlv(i,k)*inv_cp
           qr(i,k) = 0.
           nr(i,k) = 0.
        endif
@@ -3985,6 +4710,15 @@ endif
     ! ice:
 
        call impose_max_total_Ni(nitot(i,k,:),max_total_Ni,inv_rho(i,k))
+
+       if(doSplitIceOptics) then
+          qfrac_clice(:) = 0.
+          Dge_clice(:)   = 25.e-6 ! default Dge
+          qfrac_snow(:)  = 0.
+          Dge_snow(:)    = 25.e-6
+          qfrac_graup(:) = 0.
+          Dge_graup(:)   = 25.e-6
+       end if
 
        iice_loop_final_diagnostics:  do iice = 1,nCat
 
@@ -4010,7 +4744,15 @@ endif
              call access_lookup_table(dumjj,dumii,dumi, 9,dum1,dum4,dum5,f1pr13)
              call access_lookup_table(dumjj,dumii,dumi,11,dum1,dum4,dum5,f1pr15)
              call access_lookup_table(dumjj,dumii,dumi,12,dum1,dum4,dum5,f1pr16)
-
+             if(doSplitIceOptics) then !bloss
+                call access_lookup_table(dumjj,dumii,dumi,13,dum1,dum4,dum5,f1pr31) !qfrac cloud ice
+                call access_lookup_table(dumjj,dumii,dumi,14,dum1,dum4,dum5,f1pr32) !Dge cloud ice
+                call access_lookup_table(dumjj,dumii,dumi,15,dum1,dum4,dum5,f1pr33) !qfrac snow
+                call access_lookup_table(dumjj,dumii,dumi,16,dum1,dum4,dum5,f1pr34) !Dge snow
+                call access_lookup_table(dumjj,dumii,dumi,17,dum1,dum4,dum5,f1pr35) !qfrac graupel
+                call access_lookup_table(dumjj,dumii,dumi,18,dum1,dum4,dum5,f1pr36) !Dge graupel
+             end if !bloss
+             
           ! impose mean ice size bounds (i.e. apply lambda limiters)
           ! note that the Nmax and Nmin are normalized and thus need to be multiplied by existing N
              nitot(i,k,iice) = min(nitot(i,k,iice),f1pr09*nitot(i,k,iice))
@@ -4032,10 +4774,22 @@ endif
              ze_ice(i,k) = ze_ice(i,k) + 0.1892*f1pr13*nitot(i,k,iice)*rho(i,k)   ! sum contribution from each ice category (note: 0.1892 = 0.176/0.93)
              ze_ice(i,k) = max(ze_ice(i,k),1.e-22)
 
+             if(doSplitIceOptics) then
+                ! accumulate IWC and projected area for all iice=1,nCat
+!bloss                write(*,991) f1pr31,f1pr32,f1pr33,f1pr34,f1pr35,f1pr36
+                991 format('qfrac/Dge = ',6e12.4)
+                qfrac_clice(iice) = f1pr31
+                Dge_clice(iice)   = f1pr32
+                qfrac_snow(iice)  = f1pr33
+                Dge_snow(iice)    = f1pr34
+                qfrac_graup(iice) = f1pr35
+                Dge_graup(iice)   = f1pr36
+             end if
+
           else
 
              qv(i,k) = qv(i,k) + qitot(i,k,iice)
-             th(i,k) = th(i,k) - th(i,k)/t(i,k)*qitot(i,k,iice)*xxls(i,k)*inv_cp
+             th(i,k) = th(i,k) - invexn(i,k)*qitot(i,k,iice)*xxls(i,k)*inv_cp
              qitot(i,k,iice) = 0.
              nitot(i,k,iice) = 0.
              qirim(i,k,iice) = 0.
@@ -4046,6 +4800,60 @@ endif
 
        enddo iice_loop_final_diagnostics
 
+       if(doSplitIceOptics.AND.(SUM(qitot(i,k,1:nCat)).gt.qsmall)) then
+          ! Combine cloud ice (i.e., D<150 um) across each category
+          Dge_numer = 0.
+          Dge_denom = 0.
+          do iice = 1,nCat
+             Dge_numer = Dge_numer + qfrac_clice(iice)*qitot(i,k,iice)
+             Dge_denom = Dge_denom + qfrac_clice(iice)*qitot(i,k,iice)/MAX(1.e-6,Dge_clice(iice))
+          end do
+          if(Dge_denom.gt.0.) then
+             diag_qice_clice(i,k) = Dge_numer
+             diag_Dge_clice(i,k) = Dge_numer/Dge_denom
+          else
+             diag_qice_clice(i,k) = 0.
+             diag_Dge_clice(i,k) = 25.e-6
+          end if
+          
+          ! Combine snow (i.e., 150 < D < 500 um, rime frac < 0.5) across each category
+          Dge_numer = 0.
+          Dge_denom = 0.
+          do iice = 1,nCat
+             Dge_numer = Dge_numer + qfrac_snow(iice)*qitot(i,k,iice)
+             Dge_denom = Dge_denom + qfrac_snow(iice)*qitot(i,k,iice)/MAX(1.e-6,Dge_snow(iice))
+          end do
+          if(Dge_denom.gt.0.) then
+             diag_qice_snow(i,k) = Dge_numer
+             diag_Dge_snow(i,k) = Dge_numer/Dge_denom
+          else
+             diag_qice_snow(i,k) = 0.
+             diag_Dge_snow(i,k) = 25.e-6
+          end if
+          
+          ! Combine graupel (i.e., everything else) across each category
+          Dge_numer = 0.
+          Dge_denom = 0.
+          do iice = 1,nCat
+             Dge_numer = Dge_numer + qfrac_graup(iice)*qitot(i,k,iice)
+             Dge_denom = Dge_denom + qfrac_graup(iice)*qitot(i,k,iice)/MAX(1.e-6,Dge_graup(iice))
+          end do
+          if(Dge_denom.gt.0.) then
+             diag_qice_graup(i,k) = Dge_numer
+             diag_Dge_graup(i,k) = Dge_numer/Dge_denom
+          else
+             diag_qice_graup(i,k) = 0.
+             diag_Dge_graup(i,k) = 25.e-6
+          end if
+          
+!bloss             write(*,997) diag_qice_clice(i,k), diag_qice_snow(i,k), diag_qice_graup(i,k)
+997          format('qice (clice/snow/graup) = ', 3e12.4)
+!bloss             write(*,998) 1.e6*diag_Dge_clice(i,k), 1.e6*diag_Dge_snow(i,k), 1.e6*diag_Dge_graup(i,k)
+998          format('Dge  (clice/snow/graup) = ', 3f12.4)
+
+             
+       end if !bloss(SplitIceOptics)
+       
      ! sum ze components and convert to dBZ
        diag_ze(i,k) = 10.*log10((ze_rain(i,k) + ze_ice(i,k))*1.d+18)
 
@@ -4075,7 +4883,10 @@ endif
           do iice = nCat,2,-1
 
            ! simility condition (similar mean sizes)
-             if (abs(diag_di(i,k,iice)-diag_di(i,k,iice-1)).le.deltaD_init) then
+             !if (abs(diag_di(i,k,iice)-diag_di(i,k,iice-1)).le.deltaD_init) then
+             !BG changed this for testing
+             if ( (diag_di(i,k,iice) .gt. (1./deltaD_init)*diag_di(i,k,iice-1) ) .and. &
+                  (diag_di(i,k,iice) .lt. deltaD_init*diag_di(i,k,iice-1) ) ) then
 
                 qitot(i,k,iice-1) = qitot(i,k,iice-1) + qitot(i,k,iice)
                 nitot(i,k,iice-1) = nitot(i,k,iice-1) + nitot(i,k,iice)
@@ -4193,18 +5004,47 @@ endif
     !bloss: compute of microphysical source terms for each species
     !print*,'maxval number ice in module p3',maxval(nitot(:,:,1)) !BG
     ! check to see that mtend holds values from beginning of time step.
-    if(MINVAL(mtend(:,:,iqv)).gt.1.e-6) then
+!bloss    if(MINVAL(mtend(:,:,iqv)).gt.1.e-6) then
       !bloss: compute of microphysical source terms (mtend holds values at beginning of time step)
       !  subtract off final values and remove sedimentation tendencies (that have been computed explicitly).
-      mtend(:,:,iqv) = (qv(:,:)+qc(:,:)-mtend(:,:,iqv))/dt - stend(:,:,iqv) ! total water = qv + qcl
-      mtend(:,:,incl) = (nc(:,:)-mtend(:,:,incl))/dt - stend(:,:,incl)
-      mtend(:,:,iqr) = (qr(:,:)-mtend(:,:,iqr))/dt - stend(:,:,iqr)
-      mtend(:,:,inr) = (nr(:,:)-mtend(:,:,inr))/dt - stend(:,:,inr)
-      mtend(:,:,iqit) = (qitot(:,:,1)-mtend(:,:,iqit))/dt  - stend(:,:,iqit) ! assume nCat==1
-      mtend(:,:,iqir) = (qirim(:,:,1)-mtend(:,:,iqir))/dt - stend(:,:,iqir)
-      mtend(:,:,iqib) = (qitot(:,:,1)-mtend(:,:,iqib))/dt - stend(:,:,iqib)
-      mtend(:,:,inci) = (nitot(:,:,1)-mtend(:,:,inci))/dt - stend(:,:,inci)
-    end if
+ mtend(:,:,iqv)  = ( qv(:,:) + qc(:,:) - mtend(:,:,iqv) )*odt ! total water = qv + qcl
+ mtend(:,:,incl) = ( nc(:,:) - mtend(:,:,incl) )*odt
+ mtend(:,:,iqr)  = ( qr(:,:) - mtend(:,:,iqr)  )*odt
+ mtend(:,:,inr)  = ( nr(:,:) - mtend(:,:,inr)  )*odt
+ do iice = 1,nCat
+   mtend(:,:,iqit(iice)) = ( qitot(:,:,iice) - mtend(:,:,iqit(iice)) )*odt ! assume nCat==1
+   mtend(:,:,iqir(iice)) = ( qirim(:,:,iice) - mtend(:,:,iqir(iice)) )*odt
+   mtend(:,:,iqib(iice)) = ( birim(:,:,iice) - mtend(:,:,iqib(iice)) )*odt
+   mtend(:,:,inci(iice)) = ( nitot(:,:,iice) - mtend(:,:,inci(iice)) )*odt
+ end do
+
+ ! mtend now holds the microphysical+sedimentation tendency over the time step.
+ !   Remove the sedimentation tendency to leave the microphysical tendency
+ do n = 1,size(mtend,dim=3)
+   do k = 1,size(mtend,dim=2)
+     do i = 1,size(mtend,dim=1)
+       mtend(i,k,n) =  mtend(i,k,n) - stend(i,k,n) 
+     end do
+   end do
+ end do
+
+!!$ mtend(:,:,iqv) =  mtend(:,:,iqv) - stend(:,:,iqv) 
+!!$ mtend(:,:,incl) = mtend(:,:,incl) - stend(:,:,incl)
+!!$ mtend(:,:,iqr) = mtend(:,:,iqr) - stend(:,:,iqr)
+!!$ mtend(:,:,inr) = mtend(:,:,inr) - stend(:,:,inr) 
+!!$ mtend(:,:,iqit) = mtend(:,:,iqit) - stend(:,:,iqit)
+!!$ mtend(:,:,iqir) = mtend(:,:,iqir) - stend(:,:,iqir)
+!!$ mtend(:,:,iqib) = mtend(:,:,iqib) - stend(:,:,iqib)
+!!$ mtend(:,:,inci) = mtend(:,:,inci) - stend(:,:,inci)
+!!$
+!!$      do iice = 1,nCat
+!!$        mtend(:,:,iqit(iice)) = (qitot(:,:,iice)-mtend(:,:,iqit(iice)))/dt  - stend(:,:,iqit(iice)) ! relax to allow nCat>1
+!!$        mtend(:,:,iqir(iice)) = (qirim(:,:,iice)-mtend(:,:,iqir(iice)))/dt - stend(:,:,iqir(iice))
+!!$        mtend(:,:,iqib(iice)) = (qitot(:,:,iice)-mtend(:,:,iqib(iice)))/dt - stend(:,:,iqib(iice))
+!!$        mtend(:,:,inci(iice)) = (nitot(:,:,iice)-mtend(:,:,inci(iice)))/dt - stend(:,:,inci(iice))
+!!$      end do
+!!$    end if
+!bloss    end if
 !SAM additions end
 !.....................................................
 
@@ -5051,40 +5891,56 @@ SUBROUTINE access_lookup_table_coll(dumjj,dumii,dumj,dumi,index,dum1,dum3,      
         0.640689451e-10,-0.952447341e-13,-0.976195544e-15/
       real dt
 
+      !bloss: Use SAM sat.f90 saturation vapor pressures
+      !      Based on an exponential formulation, they are valid for T<-80C
+      !      and require less computation than Murphy-Koop.      
+      real, external :: esatw, esati
+
 !-------------------------------------------
 
-      if (i_type.EQ.1 .and. T.lt.273.15) then
-! ICE
+      IF (doSAMsvp) THEN
 
-!       Flatau formulation:
-         dt       = max(-80.,t-273.16)
-         polysvp1 = a0i + dt*(a1i+dt*(a2i+dt*(a3i+dt*(a4i+dt*(a5i+dt*(a6i+dt*(a7i+       &
-                    a8i*dt)))))))
-         polysvp1 = polysvp1*100.
+         IF (i_type.EQ.1.AND. T.lt.273.15) THEN
+            ! ice saturation vapor pressure in Pa
+            polysvp1 = 100.*esati(t) 
+         ELSE
+            ! liquid saturation vapor pressure in Pa
+            polysvp1 = 100.*esatw(t) 
+         END IF
 
-!       Goff-Gratch formulation:
-!        POLYSVP1 = 10.**(-9.09718*(273.16/T-1.)-3.56654*                 &
-!          log10(273.16/T)+0.876793*(1.-T/273.16)+                        &
-!          log10(6.1071))*100.
+      ELSE ! Default P3 computation
+         if (i_type.EQ.1 .and. T.lt.273.15) then
+            ! ICE
+
+            !       Flatau formulation:
+            dt       = max(-80.,t-273.16)
+            polysvp1 = a0i + dt*(a1i+dt*(a2i+dt*(a3i+dt*(a4i+dt*(a5i+dt*(a6i+dt*(a7i+       &
+                 a8i*dt)))))))
+            polysvp1 = polysvp1*100.
+
+            !       Goff-Gratch formulation:
+            !        POLYSVP1 = 10.**(-9.09718*(273.16/T-1.)-3.56654*                 &
+            !          log10(273.16/T)+0.876793*(1.-T/273.16)+                        &
+            !          log10(6.1071))*100.
 
 
-      elseif (i_type.EQ.0 .or. T.ge.273.15) then
-! LIQUID
+         elseif (i_type.EQ.0 .or. T.ge.273.15) then
+            ! LIQUID
 
-!       Flatau formulation:
-         dt       = max(-80.,t-273.16)
-         polysvp1 = a0 + dt*(a1+dt*(a2+dt*(a3+dt*(a4+dt*(a5+dt*(a6+dt*(a7+a8*dt)))))))
-         polysvp1 = polysvp1*100.
+            !       Flatau formulation:
+            dt       = max(-80.,t-273.16)
+            polysvp1 = a0 + dt*(a1+dt*(a2+dt*(a3+dt*(a4+dt*(a5+dt*(a6+dt*(a7+a8*dt)))))))
+            polysvp1 = polysvp1*100.
 
-!       Goff-Gratch formulation:
-!        POLYSVP1 = 10.**(-7.90298*(373.16/T-1.)+                         &
-!             5.02808*log10(373.16/T)-                                    &
-!             1.3816E-7*(10**(11.344*(1.-T/373.16))-1.)+                  &
-!             8.1328E-3*(10**(-3.49149*(373.16/T-1.))-1.)+                &
-!             log10(1013.246))*100.
+            !       Goff-Gratch formulation:
+            !        POLYSVP1 = 10.**(-7.90298*(373.16/T-1.)+                         &
+            !             5.02808*log10(373.16/T)-                                    &
+            !             1.3816E-7*(10**(11.344*(1.-T/373.16))-1.)+                  &
+            !             8.1328E-3*(10**(-3.49149*(373.16/T-1.))-1.)+                &
+            !             log10(1013.246))*100.
 
          endif
-
+      END IF
 
  end function polysvp1
 
@@ -5518,28 +6374,71 @@ SUBROUTINE access_lookup_table_coll(dumjj,dumii,dumj,dumi,index,dum1,dum3,      
              i_mindiff = iice
           endif
        else
+          !print*,iice,'init iice first empty cat'
           all_full = .false.
           if (i_firstEmptyCategory.eq.0) i_firstEmptyCategory = iice
+          !print*,i_firstEmptyCategory,'init i_firstEmptyCategory'
        endif
     enddo
 
     if (all_full) then
  !case 2:
        iice_dest = i_mindiff
+       !print*,iice_dest,'2 iice_dest when all_full'
        return
     else
-       if (mindiff .lt. deltaD_init) then
+ !BG commented out the standard way of starting a new ice cat, with a fixed theshold
+ !   and tried a factor based criterion: where deltaD_init is now a scaling factor, e.g. 3
+ !   (i.e. if Dnew>3*Dold, or Dnew<1/3*Dold, make a new category)
+
+       !if (mindiff .lt. deltaD_init) then 
  !case 3a:
+       !   iice_dest = i_mindiff
+       !   return
+       !else
+ !case 3b:
+       !   iice_dest = i_firstEmptyCategory
+       !   return
+       !endif
+ !      if ( (D_nuc .gt. deltaD_init*Di(iice)) .or. (D_nuc .lt. Di(iice)/deltaD_init) ) then !BG
+ !case 3b:
+ !         print*,'in new cat'
+ !         iice_dest = i_firstEmptyCategory
+ !         print*,iice_dest,'3b iice_dest new cat'
+ !         print*, D_nuc,'3b d new, in new cat'
+ !         print*, Di(iice),'3b d preex in new cat'
+ !         return
+ !      else
+ !case 3a:
+ !         print*, 'in old cat'
+ !         iice_dest = i_mindiff
+ !         print*,iice_dest,'3a iice_dest old cat'
+ !         print*, D_nuc,'3a d new, in old cat'
+ !         print*, Di(iice),'3a d preex in old cat'
+ !         return
+ !      endif
+ !   endif  !all full
+
+        if ( (D_nuc .gt. (1./deltaD_init)*Di(iice)) .and. (D_nuc .lt. deltaD_init*Di(iice) ) ) then !BG
+ !case 3a:
+          !print*,'3a in old cat'
           iice_dest = i_mindiff
+          !print*,iice_dest,'3a iice_dest old cat'
+          !print*, D_nuc,'3a d new, in old cat'
+          !print*, Di(iice),'3a d preex in old cat'
           return
        else
  !case 3b:
+          !print*, '3b in old cat'
           iice_dest = i_firstEmptyCategory
+          !print*,iice_dest,'3b iice_dest new cat'
+          !print*, D_nuc,'3b d new, in new cat'
+          !print*, Di(iice),'3b d preex in new cat'
           return
        endif
-    endif
+    endif  !all full
 
- endif
+ endif ! loop (sum(Qi(:))<qsmall_loc) if
 
  print*, 'ERROR in s/r icecat_destination -- made it to end'
  global_status = STATUS_ERROR
@@ -6222,6 +7121,228 @@ SUBROUTINE access_lookup_table_coll(dumjj,dumii,dumj,dumi,index,dum1,dum3,      
   endif
 
  end subroutine check_values
+
+!-----BG added for ice nucleation-----
+subroutine hetero(T,ww,        Ns,Nis,Nid)
+          !hetero(regm,wbar2,ndust,niimm,nidep)
+    real, intent(in)  :: T, ww, Ns
+    real, intent(out) :: Nis, Nid
+
+    real :: A11,A12,A21,A22,B11,B12,B21,B22
+    real :: B,C
+
+!---------------------------------------------------------------------
+! parameters
+
+      A11 = 0.0263
+      A12 = -0.0185
+      A21 = 2.758
+      A22 = 1.3221
+      B11 = -0.008
+      B12 = -0.0468
+      B21 = -0.2667
+      B22 = -1.4588
+
+!     ice from immersion nucleation (cm^-3)
+
+      B = (A11+B11*log(Ns)) * log(ww) + (A12+B12*log(Ns))
+      C =  A21+B21*log(Ns)
+
+      Nis = exp(A22) * Ns**B22 * exp(B*T) * ww**C
+      Nis = min(Nis,Ns)
+
+      Nid = 0.0    ! don't include deposition nucleation for cirrus clouds when T<-37C
+                   ! BG we assume the current het freezing represents in some sense both het by imm and depo
+end subroutine hetero
+
+!BG added homo freezing by Liu and Penner, 2005
+ !===============================================================================
+!it assumes a fast and slow growth regime based on RHw and temperature.
+!it also needs sulphate aerosol number, which we prescribe to 30/cc.
+
+ subroutine hf(T,ww,RH,Na,Ni) !tc, uzpl,relhum, nsulf,nihom
+       real, intent(in)  :: T, ww, RH, Na
+       real, intent(out)  :: Ni
+
+       real ::    A1_fast,A21_fast,A22_fast,B1_fast,B21_fast,B22_fast
+       real ::    A2_fast,B2_fast
+       real ::    C1_fast,C2_fast,k1_fast,k2_fast
+       real ::    A1_slow,A2_slow,B1_slow,B2_slow,B3_slow
+       real ::    C1_slow,C2_slow,k1_slow,k2_slow
+       real ::    regm
+       real ::    A,B,C
+       real ::    RHw
+  !print*, 'we are in homogfrz'
+  !print*, T, 'temp in homogfrz'
+  !print*, ww,'vertv in homogfrz'
+  !print*, RH, 'relh in homogfrz'
+  !print*, Na, 'sulf in homogfrz'
+ !---------------------------------------------------------------------
+ ! parameters
+
+       A1_fast  =0.0231
+       A21_fast =-1.6387  !(T>-64 deg)
+       A22_fast =-6.045   !(T<=-64 deg)
+       B1_fast  =-0.008
+       B21_fast =-0.042   !(T>-64 deg)
+       B22_fast =-0.112   !(T<=-64 deg)
+       C1_fast  =0.0739
+       C2_fast  =1.2372
+
+       A1_slow  =-0.3949
+       A2_slow  =1.282
+       B1_slow  =-0.0156
+       B2_slow  =0.0111
+       B3_slow  =0.0217
+       C1_slow  =0.120
+       C2_slow  =2.312
+
+       Ni = 0.0
+
+ !----------------------------
+ !RHw parameters
+       A = 6.0e-4*log(ww)+6.6e-3
+       B = 6.0e-2*log(ww)+1.052
+       C = 1.68  *log(ww)+129.35
+       RHw=(A*T*T+B*T+C)!*0.01 in %
+
+       if((T.le. -37.0) .and. ((RH).ge.RHw)) then
+         !print*,'RHw crit in hf', RHw !BG
+         !print*,'RH in hf', RH  !BG
+         !print*, 'wind in hf' ,ww !BG
+         regm = 6.07*log(ww)-55.0
+
+         if(T.ge.regm) then    ! fast-growth regime
+
+           if(T.gt.-64.0) then
+             A2_fast=A21_fast
+             B2_fast=B21_fast
+           else
+             A2_fast=A22_fast
+             B2_fast=B22_fast
+           endif
+
+           k1_fast = exp(A2_fast + B2_fast*T + C2_fast*log(ww))
+           k2_fast = A1_fast+B1_fast*T+C1_fast*log(ww)
+
+           Ni = k1_fast*Na**(k2_fast)
+           Ni = min(Ni,Na)
+
+         else       ! slow-growth regime
+
+           k1_slow = exp(A2_slow + (B2_slow+B3_slow*log(ww))*T + C2_slow*log(ww))
+           k2_slow = A1_slow+B1_slow*T+C1_slow*log(ww)
+
+           Ni = k1_slow*Na**(k2_slow)
+           Ni = min(Ni,Na)
+
+         endif
+
+       end if
+
+ end subroutine hf
+
+!===============================================================================
+
+SUBROUTINE Vpreice(P_in, T_in, R_in, C_in, S_in, V_out)
+
+   !  based on  Karcher et al. (2006)
+   !  VERTICAL VELOCITY CALCULATED FROM DEPOSITIONAL LOSS TERM
+
+   ! SUBROUTINE arguments
+   REAL, INTENT(in)  :: P_in       ! [Pa],INITIAL AIR pressure
+   REAL, INTENT(in)  :: T_in       ! [K] ,INITIAL AIR temperature
+   REAL, INTENT(in)  :: R_in       ! [m],INITIAL MEAN  ICE CRYSTAL NUMBER RADIUS
+   REAL, INTENT(in)  :: C_in       ! [m-3],INITIAL TOTAL ICE CRYSTAL NUMBER DENSITY, [1/cm3]
+   REAL, INTENT(in)  :: S_in       ! [-],INITIAL ICE SATURATION RATIO;; if <1, use hom threshold Si
+   REAL, INTENT(out) :: V_out      ! [m/s], VERTICAL VELOCITY REDUCTION (caused by preexisting ice)
+
+   ! SUBROUTINE parameters
+   REAL, PARAMETER :: ALPHAc  = 0.5 ! density of ice (g/cm3), !!!V is not related to ALPHAc
+   REAL, PARAMETER :: FA1c    = 0.601272523
+   REAL, PARAMETER :: FA2c    = 0.000342181855
+   REAL, PARAMETER :: FA3c    = 1.49236645E-12
+   REAL, PARAMETER :: WVP1c   = 3.6E+10
+   REAL, PARAMETER :: WVP2c   = 6145.0
+   REAL, PARAMETER :: FVTHc   = 11713803.0
+   REAL, PARAMETER :: THOUBKc = 7.24637701E+18
+   REAL, PARAMETER :: SVOLc   = 3.23E-23    ! SVOL=XMW/RHOICE
+   REAL, PARAMETER :: FDc     = 249.239822
+   REAL, PARAMETER :: FPIVOLc = 3.89051704E+23
+   REAL :: T,P,S,R,C
+   REAL :: A1,A2,A3,B1,B2
+   REAL :: T_1,PICE,FLUX,ALP4,CISAT,DLOSS,VICE
+
+   T = T_in          ! K  , K
+   P = P_in*1e-2  ! Pa , hpa
+
+   IF (S_in.LT.1.0) THEN
+      S = 2.349 - (T/259.0) ! homogeneous freezing threshold, according to Ren & McKenzie, 2005
+   ELSE
+      S = S_in                    ! INPUT ICE SATURATION RATIO, -,  >1
+   ENDIF
+
+   R     = R_in*1e2   ! m  => cm
+   C     = C_in*1e-6  ! m-3 => cm-3
+   T_1   = 1.0/ T
+   PICE  = WVP1c * EXP(-(WVP2c*T_1))
+   ALP4  = 0.25 * ALPHAc
+   FLUX  = ALP4 * SQRT(FVTHc*T)
+   CISAT = THOUBKc * PICE * T_1
+   A1    = ( FA1c * T_1 - FA2c ) * T_1
+   A2    = 1.0/ CISAT
+   A3    = FA3c * T_1 / P
+   B1    = FLUX * SVOLc * CISAT * ( S-1.0 )
+   B2    = FLUX * FDc * P * T_1**1.94
+   DLOSS = FPIVOLc * C * B1 * R**2 / ( 1.0+ B2 * R )
+   VICE  = ( A2 + A3 * S ) * DLOSS / ( A1 * S )  ! 2006,(19)
+   V_out = VICE*1e-2  ! cm/s => m/s
+
+END SUBROUTINE Vpreice
+
+!============================================================
+subroutine frachom(Tmean,RHimean,detaT,fhom)
+   ! How much fraction of cirrus might reach Shom
+   ! base on "A cirrus cloud scheme for general circulation models",
+   ! B. Karcher and U. Burkhardt 2008
+   ! form section - 2.2. Mesoscale temperature fluctuations
+   ! relevant for length scales between 1-12 km (Gaussian distributions) and even larger
+   ! where you have a Gaussian too, but with a flatter tail
+   !BG comment
+   !I think this is useful for GCMs or when using coarser resolutions, on the order of magnitude of 10 km
+   !
+
+   real, intent(in)  :: Tmean, RHimean, detaT
+   real, intent(out) :: fhom
+
+   real, parameter :: seta = 6132.9  ! K
+   integer,  parameter :: Nbin=200          ! (Tmean - 3*detaT, Tmean + 3*detaT)
+
+   real :: PDF_T(Nbin)    ! temperature PDF;  ! PDF_T=0  outside (Tmean-3*detaT, Tmean+3*detaT)
+   real :: Sbin(Nbin)     ! the fluctuations of Si that are driven by the T variations
+   real :: Sihom, deta
+   integer  :: i
+
+   Sihom = 2.349-Tmean/259.0   ! homogeneous freezing threshold, according to Ren & McKenzie, 2005
+   fhom  = 0.0
+
+   do i = Nbin, 1, -1
+
+      deta     = (i - 0.5 - Nbin/2)*6.0/Nbin   ! PDF_T=0  outside (Tmean-3*detaT, Tmean+3*detaT)
+      Sbin(i)  = RHimean*exp(deta*detaT*seta/Tmean**2.0)
+      PDF_T(i) = exp(-deta**2.0/2.0)*6.0/(sqrt(2.0*Pi)*Nbin)
+
+
+      if (Sbin(i).ge.Sihom) then
+         fhom = fhom + PDF_T(i)
+      else
+         exit
+      end if
+   end do
+
+   fhom=fhom/0.997   ! accounting for the finite limits (-3 , 3)
+end subroutine frachom
+
 !===========================================================================================
 
  END MODULE MODULE_MP_P3

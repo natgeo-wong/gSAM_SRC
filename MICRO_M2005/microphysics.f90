@@ -131,7 +131,10 @@ subroutine micro_setparm()
       dosnow_radiatively_active, &
       do_scale_dependence_of_autoconv, &  ! allow heuristic scaling based on dx
       do_scale_dependence_of_activation, &! both default to true.
-      do_output_micro_process_rates, doeiscld
+      do_output_micro_process_rates, doeiscld, &
+      snow_fall_a, snow_fall_b, snow_fall_a_fudge, & ! option to change snow fall speed relationship
+      clice_fall_a, clice_fall_b, clice_fall_a_fudge, & ! option to change cloud ice fall speed relationship
+      clice_snow_Dauto ! option to change autoconversion lengthscale
 
 
    !bloss: Create dummy namelist, so that we can figure out error code
@@ -613,7 +616,7 @@ subroutine micro_proc()
 use params, only: fac_cond, fac_sub, rgas, gamma_RAVE
 use grid, only: z, zi, wgty, dx, dy, mu, ady
 use vars, only: t,  gamaz, prectot, precsfc, precsfcsnow, precflux, qpfall, tlat, prec_xy, preca_xy, &
-     nstep, nstatis, icycle, total_water_prec, precinst
+     precs_xy, precsa_xy, nstep, nstatis, icycle, total_water_prec, precinst
 use terrain, only: k_terra
 
 
@@ -798,6 +801,8 @@ do j = 1,ny
          end if
          prec_xy(i,j) = prec_xy(i,j) + sfcpcp
          preca_xy(i,j) = preca_xy(i,j) + sfcpcp
+         precs_xy(i,j) = precs_xy(i,j) + sfcicepcp
+         precsa_xy(i,j) = precsa_xy(i,j) + sfcicepcp
 
          ! update rain
          micro_field(i,j,kk:,iqr) = tmpqr(kk:)
@@ -1019,32 +1024,34 @@ if(doicemicro) then
    end if
 end if
 
+if(dosnow_radiatively_active) then
+   where(qcl(1:nx,1:ny,1:nzm)+qci(1:nx,1:ny,1:nzm) &
+        + SnowMassMixingRatio(1:nx,1:ny,1:nzm).gt.0)
+      cld(1:nx,1:ny,1:nzm) = 1.
+   elsewhere
+      cld(1:nx,1:ny,1:nzm) = 0.
+   end where
+else
+   where(qcl(1:nx,1:ny,1:nzm)+qci(1:nx,1:ny,1:nzm).gt.0)
+      cld(1:nx,1:ny,1:nzm) = 1.
+   elsewhere
+      cld(1:nx,1:ny,1:nzm) = 0.
+   end where
+end if
+
 if(doeiscld) then
- do k=1,nzm
+ do k=1,k700
    do j=1,ny
     cld_min = min(1.,max(0.15,500./(dx*mu(j))))
     do i=1,nx
-       if(qcl(i,j,k)+qci(i,j,k).gt.0.) then
-         if(k.lt.k700) then
+       if(cld(i,j,k).gt.0.5) then
           omc = max(0.,min(1.,(eis(i,j)-1.)*0.2))
           cld(i,j,k) = (1.-omc)*cld_min + omc
-         else
-          cld(i,j,k) = 1.
-         end if
-       else
-         cld(i,j,k) = 0.
        end if
     end do
    end do
  end do 
-else
- where(qcl(1:nx,1:ny,1:nzm)+qci(1:nx,1:ny,1:nzm).gt.0)
-   cld(1:nx,1:ny,1:nzm) = 1.
- elsewhere
-   cld(1:nx,1:ny,1:nzm) = 0.
- end where
 end if
-
 
 end subroutine micro_diagnose
 
@@ -1687,7 +1694,9 @@ subroutine satadj_liquid(nnn,tabs,qt,qc,pres)
           write(*,*) 'Reached iteration limit in satadj_liquid', &
                                       tabs(k),tabs1,qt(k),esat1,qsat1,qc(k),pres(k) 
                                              
-          stop
+       !  don't stop, just ignore - MK 2025
+           cycle
+ !         stop
       end if
       qc(k) = MAX( 0.,tabs1 - tabs(k) )/fac_cond ! cloud liquid mass mixing ratio
       qt(k) = qt(k) - qc(k) ! This now holds the water vapor mass mixing ratio.

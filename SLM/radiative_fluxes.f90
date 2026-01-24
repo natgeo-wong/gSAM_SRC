@@ -51,6 +51,9 @@ REAL (KIND=DBL) explai, explai0, wetfactor
 net_sw = 0.
 net_swup = 0.
 net_swdn = 0.
+net_lw = 0.
+net_lwup = 0.
+net_lwdn = 0.
 net_rad = 0.
 
 if(snow_mass(i,j).gt.0.) then

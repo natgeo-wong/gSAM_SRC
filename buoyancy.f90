@@ -8,7 +8,7 @@ use check_energy
 implicit none
 	
 integer i,j,k,kb
-real betu, betd, buo, coef 
+real betu, betd, buo, coef, factor 
 real, allocatable :: du(:,:,:,:)
 
 if(docolumn) return
@@ -34,6 +34,7 @@ call sumenergy(1,'buoyancy')
 
 coef = 0.5*dtn/cp
 bet(:) = ggr/tabs0(:)
+tbuoy(:) = 0.
 
 do k=2,nzm	
  kb=k-1
@@ -54,8 +55,11 @@ do k=2,nzm
     dwdt(i,j,k,na) = dwdt(i,j,k,na) + buo
 
    ! for conservation of energy:
-    t(i,j,kb) = t(i,j,kb) - coef * buo * w(i,j,k)  
-    t(i,j,k) = t(i,j,k) - coef * buo * w(i,j,k)  
+    factor = coef * buo * w(i,j,k)
+    t(i,j,kb) = t(i,j,kb) - factor  
+    t(i,j,k) = t(i,j,k) - factor  
+    tbuoy(kb) = tbuoy(kb) - factor  
+    tbuoy(k) = tbuoy(k) - factor  
 
    end if
 

@@ -73,10 +73,11 @@ real:: tau_ocean =0.         ! prescribed ocean surface drag
 logical:: sfc_flx_fxd =.false. ! surface sensible flux is prescribed
 logical:: sfc_tau_fxd =.false. ! surface drag is prescribed
 
-real:: lhf_fudge = 1.    ! fudge factor for LHF over ocean. 
-real:: shf_fudge = 1.    ! fudge factor for SHF over ocean. 
-                               ! Normally these factors should be used for 
-                               ! tuning performance depending on the grid, based on reanalysis (e.g. ERA5)-MK, Dec2024
+real:: lhf_fudge = 1.    ! fudge factor for latent flux LHF over ocean. 
+real:: shf_fudge = 1.    ! fudge factor for sensible flux SHF over ocean. 
+real:: tau_fudge = 1.    ! fudge factor for stress TAU over ocean. 
+     ! Normally these factors should be used for 
+     ! tuning performance depending on the grid, based on reanalysis (e.g. ERA5)-MK, Dec2024
 
 real::   fluxt0 =0.            ! prescribed surface sensible flux, W/m2
 real::   fluxq0 =0.            ! prescribed surface latent flux, W/m2
@@ -132,6 +133,9 @@ integer:: nrad_ems = 6       ! frequency of updating gaseous emiss/absorp coeffs
 
 logical:: dodatefilename = .false.  ! insert current date to names of 2D and 3D output files
 
+! cap winds in data (initial and nudging) 
+logical:: do_cap_wind = .false. ! do it or not
+real:: cap_wind = 0.            ! maximum wind speed in datasets (has to be specified if do_cap_wind = T
 !------------------------------------------------------------------------------------------------
 ! Cyclic datasets
 
@@ -156,9 +160,15 @@ logical:: donudging_t = .false.     ! nudge temperature to profiles in snd file
 logical:: donudging_q = .false.     ! nudge vapor to profiles in snd file
 logical:: donudge3D = .false.       ! do nudging to 3D fields
 
+logical:: dospectralnudging = .false.    ! do spectral nudging
+integer:: nx_spectral=-1, ny_spectral=-1 ! size of the averaging box in x and y   
+integer:: nstep_spectral = 1             ! frequency of updating spectral nudging (as it is expensive)   
+
 character(120):: nudge3D_dir=""     ! directory with data files
 character(120):: nudge3D_file=""    ! name of the file-list file 
 real:: nudge3D_tau = 0.             ! nudging time-scale
+integer:: nudge3Dstep_start = 0     ! step when 3D nudging starts. 
+integer:: nudge3Dstep_end = 9999999 ! step when 3D nudging ends.
 real:: timelargescale =0.           ! time to start large-scale forcing
 
 ! nudging boundaries (between z1 and z2, where z2 > z1): 

@@ -44,6 +44,7 @@ REAL (KIND=DBL), PARAMETER :: cp_water = 4.1796e6_DBL ! [J/m3K]
 
 REAL (KIND=DBL), PARAMETER :: LAI_min = 0.1_DBL     !  minimum LAI
 REAL (KIND=DBL), PARAMETER :: t_canop_max = 343._DBL ! maximum plant temperature
+REAL (KIND=DBL), PARAMETER :: leaf_thickness = 1.0 ! typical leaf thickness (mm)-used for heat capacity
 
 ! albedos of snow are for dry snow in Ebert abd Curry (1993)
 REAL, parameter :: albvis_snow = 0.98 ! visible

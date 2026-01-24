@@ -97,13 +97,13 @@
       REAL, PARAMETER, PRIVATE:: av_r = 4854.0
       REAL, PARAMETER, PRIVATE:: bv_r = 1.0
       REAL, PARAMETER, PRIVATE:: fv_r = 195.0
-      REAL, PARAMETER, PRIVATE:: av_s = 40.0
-      REAL, PARAMETER, PRIVATE:: bv_s = 0.55
-      REAL, PARAMETER, PRIVATE:: fv_s = 100.0
+      REAL, PRIVATE:: av_s = 40.0
+      REAL, PRIVATE:: bv_s = 0.55
+      REAL, PRIVATE:: fv_s = 100.0
       REAL, PARAMETER, PRIVATE:: av_g = 442.0
       REAL, PARAMETER, PRIVATE:: bv_g = 0.89
-      REAL, PARAMETER, PRIVATE:: av_i = 1847.5
-      REAL, PARAMETER, PRIVATE:: bv_i = 1.0
+      REAL, PRIVATE:: av_i = 1847.5
+      REAL, PRIVATE:: bv_i = 1.0
 !..Capacitance of sphere and plates/aggregates: D**3, D**2
       REAL, PARAMETER, PRIVATE:: C_cube = 0.5
       REAL, PARAMETER, PRIVATE:: C_sqrd = 0.3
@@ -322,6 +322,13 @@
           string_snow = 'Field2007MidLatitude'
         end if
       end if
+
+      av_s = snow_fall_a*snow_fall_a_fudge
+      bv_s = snow_fall_b
+      fv_s = snow_fall_fv
+
+      av_i = clice_fall_a*clice_fall_a_fudge
+      bv_i = clice_fall_b
 
       write(lookup_table_filename,'(a,a,a,a,a,a,a,a)') &
            TRIM(lookup_table_location), 'thompson_lookup_tables_', &
@@ -1287,6 +1294,9 @@
       LOGICAL:: melti, no_micro
       LOGICAL, DIMENSION(kts:kte):: L_qc, L_qi, L_qr, L_qs, L_qg
       LOGICAL:: debug_flag
+
+      !bloss(2025-03)
+      REAL:: max_prs_iau, max_pni_iau, iau_scale, tmp_xx
 !+---+
       debug_flag = .false.
 !     if (ii.eq.315 .and. jj.eq.2) debug_flag = .true.
@@ -1964,11 +1974,44 @@
             pni_ide(k) = MAX(DBLE(-ni(k)*odts), pni_ide(k))
            else
             pri_ide(k) = MIN(pri_ide(k), DBLE(rate_max))
+            if(.NOT.do_preserve_cloud_ice) then !bloss(2025-03)
             prs_ide(k) = (1.0D0-tpi_ide(idx_i,idx_i1))*pri_ide(k)
             pri_ide(k) = tpi_ide(idx_i,idx_i1)*pri_ide(k)
+            end if !if(.NOT.do_preserve_cloud_ice) bloss(2025-03)
            endif
 !..Some cloud ice needs to move into the snow category.  Use lookup
 !.. table that resulted from explicit bin representation of distrib.
+           if(do_preserve_cloud_ice) then
+              if(ssati(k).gt.0.) then !bloss(2025-03)
+                 ! Only allow autoconversion when Sice > 1
+                 max_prs_iau = MIN(ri(k)*0.875*odts, ri(k)*0.875/30. ) ! qi e-folding time ~ 34 sec.
+                 max_pni_iau = MIN(ni(k)*0.12*odts, ni(k)*0.12/30. ) ! Dice halves in ~ 30 sec.
+                 if ( (idx_i.eq. ntb_i) .or. (xDi.gt. 5.0*D0s) ) then
+                    prs_iau(k) = max_prs_iau
+                    pni_iau(k) = max_pni_iau
+                 elseif (xDi.lt. 0.1*D0s) then
+                    prs_iau(k) = 0.
+                    pni_iau(k) = 0.
+                 else ! 0.1*D0s < xDi < 5*D0s
+                    prs_iau(k) = tps_iaus(idx_i,idx_i1)*odts
+                    pni_iau(k) = tni_iaus(idx_i,idx_i1)*odts
+                    if(D0i_iau.gt.0.1*D0s) then !bloss: restrain iau
+                       ! no autoconv for xDi<D0i_iau, weakens autoconv for xDi<2*D0i_iau
+                       tmp_xx = MAX(0., MIN(1., (xDi-D0i_iau) / (2.*D0i_iau-D0i_iau) ) )
+                       iau_scale = 0.5*( 1. - cos(pi*tmp_xx) )
+                       prs_iau(k) = iau_scale*prs_iau(k)
+                       pni_iau(k) = iau_scale*pni_iau(k)
+                    end if !bloss(2025-03): restrain iau
+                    if(prs_iau(k).gt.max_prs_iau) then
+                       ! scale down autoconversion using same factor for q,N
+                       iau_scale = MAX(R1, max_prs_iau) / MAX(R1, prs_iau(k)) ! R1 ~ 1e-18 kg/kg
+                       prs_iau(k) = prs_iau(k)*iau_scale
+                       pni_iau(k) = pni_iau(k)*iau_scale
+                    end if
+                 end if
+              end if ! if(ssati(k).gt.0.) then !bloss(2025-03)
+           else !bloss(2025-03)
+           ! This is the default Thompson ice autoconversion
            if ( (idx_i.eq. ntb_i) .or. (xDi.gt. 5.0*D0s) ) then
             prs_iau(k) = ri(k)*.99*odts
             pni_iau(k) = ni(k)*.95*odts
@@ -1980,8 +2023,9 @@
             prs_iau(k) = MIN(DBLE(ri(k)*.99*odts), prs_iau(k))
             pni_iau(k) = tni_iaus(idx_i,idx_i1)*odts
             pni_iau(k) = MIN(DBLE(ni(k)*.95*odts), pni_iau(k))
-           endif
-          endif
+         endif
+        endif!bloss: if(do_preserve_cloud_ice)
+     endif
 !..Deposition/sublimation of snow/graupel follows Srivastava & Coen
 !.. (1992).
           if (L_qs(k)) then
@@ -3806,6 +3850,13 @@
       real :: fac_dge_cloudice, fac_dge_snow
 
       real, parameter :: rho_solid_ice = 917. ! density of ice in kg/m3
+
+      !bloss(2025-03): Set default values
+      re_qc1d(:) = 5.e-6
+      re_qi1d(:) = 25.e-6
+      re_qs1d(:) = 25.e-6
+      dge_qi1d(:) = 25.e-6
+      dge_qs1d(:) = 25.e-6
 
       has_qc = .false.
       has_qi = .false.

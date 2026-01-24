@@ -85,7 +85,6 @@ SUBROUTINE oceflx (rbot, ubot  ,vbot,  tbot, qbot, thbot ,   &
    real    :: xd     ! dummy arg ~ ?
 
    cdn(Umps)  =   0.0027 / Umps + 0.000142 + 0.0000764 * Umps
-   cdn_tc(Umps)  = .0008 + .00004 * min(30.,Umps)
    psimhu(xd) = log((1.0+xd*(2.0+xd))*(1.0+xd*xd)/8.0) - 2.0*atan(xd) + 1.571
    psixhu(xd) = 2.0 * log((1.0 + xd*xd)/2.0)
  
@@ -106,17 +105,8 @@ SUBROUTINE oceflx (rbot, ubot  ,vbot,  tbot, qbot, thbot ,   &
 !   o Neutral 10m dalton number:  cen = .0346 sqrt(cdn)
 !   o The saturation humidity of air at T(K): qsat(T)  (kg/m^3)
 
-!  Tropical cyclon case (dotc=.true.) (Modified Large & Pond (1982) following Emanuel (2003,JAS):
-!   1) Neutral 10m drag coeff:
-!         cdn = .0008 + .00004 min(30.,U10N)
-!   2) Neutral 10m stanton number:
-!         ctn = cdn
-!   3) Neutral 10m dalton number:
-!         cen = cdn
-!   in this code, those two approaches are merged, that is for large winds
-!   it following the TC case
-!   To make it on, the dotc parameter here should be set to .true.
-!   Marat 2023
+!  Tropical cyclon case (dotc=.true.) 
+!  Marat 2025
 !-------------------------------------------------------------------------------
 
         al2 = log(zref/ztref)
@@ -134,18 +124,17 @@ SUBROUTINE oceflx (rbot, ubot  ,vbot,  tbot, qbot, thbot ,   &
    
         !--- neutral coefficients, z/L = 0.0 ---
         stable = 0.5 + sign(0.5 , delt)
-        rdn    = sqrt(cdn(vmag))
-        rhn    = (1.0-stable) * 0.0327 + stable * 0.018
-        ren    = 0.0346 
-        if(dotc.and.vmag.gt.25.) then
-         ! merge normal coeffs with hurrican based (wind in the range from 25 to 30 m/s):
-           rdn1    = sqrt(cdn_tc(vmag))
-           rhn1 = (1.0-stable)*rdn1 + stable * 0.018
-           ren1 = rdn1
-           factor = min(1.,(vmag-25.)*0.2)
-           rdn = rdn + (rdn1-rdn)*factor
-           rhn = rhn + (rhn1-rhn)*factor
-           ren = ren + (ren1-ren)*factor
+        if(.not.dotc) then
+          rdn    = sqrt(cdn(vmag))
+          rhn    = (1.0-stable) * 0.0327 + stable * 0.018
+          ren    = 0.0346 
+        else
+          ! these settings are based on Komori et al (J. Phys. Oce, 2018)  - MK
+          rdn    = sqrt(cdn(min(33.,vmag)))
+          factor = max(0.,vmag-33.)*6.51e-5/rdn
+       !   factor = 0.
+          rhn = (1.0-stable)*(0.0327+factor) + stable * 0.018
+          ren = 0.0346+factor 
         end if
 
    
@@ -169,17 +158,17 @@ SUBROUTINE oceflx (rbot, ubot  ,vbot,  tbot, qbot, thbot ,   &
         u10n = vmag * rd/rdn
    
         !--- update transfer coeffs at 10m and neutral stability ---
-        rdn = sqrt(cdn(u10n))
-        rhn = (1.0-stable)*0.0327 + stable * 0.018
-        ren = 0.0346
-        if(dotc.and.u10n.gt.25.) then
-           rdn1    = sqrt(cdn_tc(u10n))
-           rhn1 = (1.0-stable)*rdn1 + stable * 0.018
-           ren1 = rdn1
-           factor = min(1.,(u10n-25.)*0.2)
-           rdn = rdn + (rdn1-rdn)*factor
-           rhn = rhn + (rhn1-rhn)*factor
-           ren = ren + (ren1-ren)*factor
+        if(.not.dotc) then
+          rdn    = sqrt(cdn(u10n))
+          rhn    = (1.0-stable) * 0.0327 + stable * 0.018
+          ren    = 0.0346
+        else
+          ! these settings are based on Komori et al (J. Phys. Oce, 2018)  - MK
+          rdn    = sqrt(cdn(min(33.,u10n)))
+          factor = max(0.,u10n-33.)*6.51e-5/rdn
+       !   factor = 0.
+          rhn = (1.0-stable)*(0.0327+factor) + stable * 0.018
+          ren = 0.0346+factor                
         end if
 
     
@@ -213,19 +202,18 @@ SUBROUTINE oceflx (rbot, ubot  ,vbot,  tbot, qbot, thbot ,   &
         vref = vbot * rd / rdn 
     
         !--- update transfer coeffs at 10m and neutral stability ---
-        rdn = sqrt(cdn(u10n))
-        rhn = (1.0 - stable)*0.0327 + stable * 0.018
-        ren = 0.0346
-        if(dotc.and.u10n.gt.25.) then
-           rdn1    = sqrt(cdn_tc(u10n))
-           rhn1 = (1.0-stable)*rdn1 + stable * 0.018
-           ren1 = rdn1
-           factor = min(1.,(u10n-25.)*0.2)
-           rdn = rdn + (rdn1-rdn)*factor
-           rhn = rhn + (rhn1-rhn)*factor
-           ren = ren + (ren1-ren)*factor
+        if(.not.dotc) then
+          rdn    = sqrt(cdn(u10n))
+          rhn    = (1.0-stable) * 0.0327 + stable * 0.018
+          ren    = 0.0346 
+        else
+          ! these settings are based on Komori et al (J. Phys. Oce, 2018)  - MK
+          rdn    = sqrt(cdn(min(33.,u10n)))
+          factor = max(0.,u10n-33.)*6.51e-5/rdn
+        !  factor = 0.
+          rhn = (1.0-stable)*(0.0327+factor) + stable * 0.018
+          ren = 0.0346+factor                
         end if
-
    
         !--- shift all coeffs to measurement height and stability ---
         rd = rdn / (1.0 + rdn/karman*(alz-psimh)) 
@@ -234,8 +222,8 @@ SUBROUTINE oceflx (rbot, ubot  ,vbot,  tbot, qbot, thbot ,   &
     
         !--- update ustar, tstar, qstar using updated, shifted coeffs ---
         ustar = rd * vmag 
-        tstar = rh * delt * shf_fudge  ! fudge factor for coarse resolution mostly - MK, Dec 24
-        qstar = re * delq * lhf_fudge
+        tstar = rh * delt  
+        qstar = re * delq
     
         !------------------------------------------------------------
         ! compute the fluxes
@@ -244,12 +232,12 @@ SUBROUTINE oceflx (rbot, ubot  ,vbot,  tbot, qbot, thbot ,   &
         tau = rbot * ustar * ustar 
        
         !--- momentum flux ---
-        taux = -tau * (ubot-us) / vmag 
-        tauy = -tau * (vbot-vs) / vmag 
+        taux = -tau * (ubot-us) / vmag * tau_fudge
+        tauy = -tau * (vbot-vs) / vmag * tau_fudge
         
         !--- heat flux ---
-        shf  = -tau * tstar / ustar / rbot
-        lhf  = -tau * qstar / ustar / rbot
+        shf  = -tau * tstar / ustar / rbot * shf_fudge
+        lhf  = -tau * qstar / ustar / rbot * lhf_fudge
       
         !--- water flux ---
     

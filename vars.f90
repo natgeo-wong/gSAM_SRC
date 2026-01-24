@@ -22,7 +22,7 @@ real t   (dimx1_s:dimx2_s, dimy1_s:dimy2_s, nzm) ! liquid/ice water static energ
 ! diagnostic variables:
 
 real p      (0:nx, (1-YES3D):ny, nzm, 3)    ! perturbation pi-pressure (pressure/rho)
-real pp     (0:nx, (1-YES3D):ny, nzm)       ! pressure (hPa)
+real pp     (0:nx, (1-YES3D):ny, nzm)       ! pressure (hPa) ! actual 3D pressure
 real tabs   (nx, ny, nzm)                ! temperature
 real qv     (nx, ny, nzm)                ! water vapor
 real qcl    (nx, ny, nzm)                ! liquid water  (condensate)
@@ -85,7 +85,7 @@ real   t0(nzm), q0(nzm), qv0(nzm), tabs0(nzm), tl0(nzm), &
 !----------------------------------------------------------------
 ! "observed" (read from snd file) surface characteristics 
 
-real  sst1obs, lhobs, shobs
+real  sst1obs, lhobs, shobs, tauobs, t2mobs, q2mobs, wind10mobs
 !----------------------------------------------------------------
 !  Domain top stuff:
 
@@ -146,6 +146,9 @@ real, allocatable :: sstsfc(:) ! SSTs
 real, allocatable :: shsfc(:)   ! Sensible heat flux,W/m2
 real, allocatable :: lhsfc(:)  ! Latent heat flux,W/m2
 real, allocatable :: tausfc(:) ! Surface drag,m2/s2
+real, allocatable :: t2msfc(:) ! Temperature at 2m, K
+real, allocatable :: td2msfc(:) ! Dewpoint temperature at 2m, K
+real, allocatable :: wind10msfc(:) ! Wind speed at 10m, m/s
 real, allocatable :: daysfc(:) ! Surface forcing arrays time (days) 
 real, allocatable :: usnd(:,:) ! Observed zonal wind
 real, allocatable :: vsnd(:,:) ! Observed meriod wind
@@ -168,6 +171,9 @@ real:: dayfld3Dobs(2) = 0.  ! time arrays (days)
 real, allocatable :: tau_nudge3D(:,:) ! inverse nudging time for scalars and w
 real, allocatable :: tau_nudge3Du(:,:) ! inverse nudging time for u
 real, allocatable :: tau_nudge3Dv(:,:) ! inverse nudging time for v
+real, allocatable :: tend_in_u(:,:,:)  ! spectral nudging tendency for u
+real, allocatable :: tend_in_v(:,:,:)  ! spectral nudging tendency for v
+
  
 real:: u_w(dimy1_u:dimy2_u,nzm) = 0. ! west x-boundanry velocities for region
 real:: u_e(dimy1_u:dimy2_u,nzm) = 0. ! east x-boundanry velocities for region
@@ -194,6 +200,9 @@ real, parameter :: t00 = 273.15   ! reference temperature for sstxy()
 real prec_xy(nx,ny)      ! precip. rate 
 real preca_xy(nx,ny)     ! mean precip. rate 
 real precac_xy(nx,ny)    ! accumulated precip. rate 
+real precs_xy(nx,ny)     ! frozen precip. rate 
+real precsa_xy(nx,ny)    ! frozen mean precip. rate 
+real precsac_xy(nx,ny)   ! frozen accumulated precip. rate 
 real taux_xy(nx,ny)      ! stress in x
 real tauy_xy(nx,ny)      ! stress in y
 real taux_top_xy(nx,ny)  ! stress in x at top
@@ -257,6 +266,8 @@ real v10m_xy(nx,ny)      ! 10-m u-wind
 real t2m_xy(nx,ny)       ! 2-m temperature 
 real q2m_xy(nx,ny)       ! 2-m humidity 
 real w500_xy(nx,ny)      ! w at 500 mb
+real phi500_xy(nx,ny)    ! Perturbation of 500 mb geopotential, m
+real ZdBZ_xy(nx,ny)      ! Composite radar reflectivity, dBZ
 real omega200_xy(nx,ny)  ! omega at 200 mb
 real omega500_xy(nx,ny)  ! omega at 500 mb
 real omega700_xy(nx,ny)  ! omega at 700 mb
@@ -317,7 +328,7 @@ real &
     twleadv(nz),twlediff(nz),twlepres(nz),twlebuoy(nz),twleprec(nz), &
     qwleadv(nz),qwlediff(nz),qwlepres(nz),qwlebuoy(nz),qwleprec(nz), &
     momleadv(nz,3),momlepress(nz,3),momlebuoy(nz,3), &
-    momlediff(nz,3),tadv(nz),tdiff(nz),tlat(nz), tlatqi(nz),qifall(nz),qpfall(nz), &
+    momlediff(nz,3),tadv(nz),tdiff(nz),tlat(nz), tdiss(nz), tbuoy(nz), tpdiss(nz), tlatqi(nz),qifall(nz),qpfall(nz), &
     tlatqc(nz),qcfall(nz), fluxwallt(nz,4), fluxwallq(nz,4)
 
 

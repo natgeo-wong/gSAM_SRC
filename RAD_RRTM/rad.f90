@@ -108,6 +108,7 @@ module rad
   use cam_rad_parameterizations, only : &
        computeRe_Liquid, computeRe_Ice, albedo, albedo_slm
   use microphysics, only : micro_scheme_name, reffc, reffi, &
+                           CloudIceMassMixingRatio, &
                            dorrtm_cloud_optics_from_effrad_LegacyOption
   use m2005_cloud_optics, &
                     only : m2005_cloud_optics_init, compute_m2005_cloud_optics
@@ -494,7 +495,12 @@ contains
             LWP(lon, 1:nzm-m) = qcl(lon, lat, m+1:nzm) * 1.e3 * layerMass(lon, 1:nzm-m)
             LWP(lon, nzm-m+1:nzm+1) = 0. ! zero out extra layer
 
-            IWP(lon, 1:nzm-m) = qci(lon, lat, m+1:nzm) * 1.e3 * layerMass(lon, 1:nzm-m) 
+            if(ALLOCATED(CloudIceMassMixingRatio)) then
+               IWP(lon, 1:nzm-m) = CloudIceMassMixingRatio(lon, lat, m+1:nzm) &
+                                    * 1.e3 * layerMass(lon, 1:nzm-m) ! For P3 Ice w/doeiscld==F
+            else
+               IWP(lon, 1:nzm-m) = qci(lon, lat, m+1:nzm) * 1.e3 * layerMass(lon, 1:nzm-m) 
+            end if
             IWP(lon, nzm-m+1:nzm+1) = 0. ! zero out extra layer
 
             if(do_partial_cloudiness_in_radiation) then
@@ -1189,9 +1195,7 @@ contains
        have_cloud_optics = .true.
     end if
 
-    !bloss: Use Thompson cloud optics for both Thompson and P3
-    if( (trim(micro_scheme_name()) == 'thompson' .or. &
-         trim(micro_scheme_name()) == 'p3' ) .and. &
+    if( (trim(micro_scheme_name()) == 'thompson') .and. &
        (compute_reffc .or. compute_reffi) .and. &
        (.NOT.dorrtm_cloud_optics_from_effrad_LegacyOption)) then
        call thompson_cloud_optics_init

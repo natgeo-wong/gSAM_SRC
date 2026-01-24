@@ -338,7 +338,9 @@ contains
     ! convert grid-mean LWP and IWP to in-cloud values
     lwp(1:nx,1:nz) = lwp(1:nx,1:nz) / (1.e-6 + CloudFrac(1:nx,1:nz))
     iwp(1:nx,1:nz) = iwp(1:nx,1:nz) / (1.e-6 + CloudFrac(1:nx,1:nz))
-    swp(1:nx,1:nz) = swp(1:nx,1:nz) / (1.e-6 + CloudFrac(1:nx,1:nz))
+    if(dosnow_radiatively_active) then
+       swp(1:nx,1:nz) = swp(1:nx,1:nz) / (1.e-6 + CloudFrac(1:nx,1:nz))
+    end if
 
     do k = 1,nz
        do ilon = 1,nx

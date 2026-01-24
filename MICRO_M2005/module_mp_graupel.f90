@@ -423,13 +423,13 @@ SUBROUTINE GRAUPEL_INIT
 ! SET PHYSICAL CONSTANTS
 
 ! FALLSPEED PARAMETERS (V=AD^B)
-         AI = 700.
+         AI = clice_fall_a*clice_fall_a_fudge !700.
          AC = 3.E7
-         AS = 11.72
+         AS = snow_fall_a*snow_fall_a_fudge !11.72
          AR = 841.99667
-         BI =  0.865 ! 1. MK
+         BI =  clice_fall_b ! 0.865 ! 1. MK
          BC = 2.
-         BS = 0.41
+         BS = snow_fall_b ! 0.41
          BR = 0.8
 ! V1.3
          IF (IHAIL.EQ.0) THEN
@@ -463,7 +463,7 @@ SUBROUTINE GRAUPEL_INIT
          BIMM = 100.
          ECR = 1.
      !    DCS = 125.E-6
-         DCS = 250.E-6  ! increase threshold - MK
+         DCS = clice_snow_Dauto ! 250.E-6  ! increase threshold - MK
          MI0 = 4./3.*PI*RHOI*(10.E-6)**3
 	 MG0 = 1.6E-10
          F1S = 0.86

@@ -54,6 +54,7 @@ logical:: readsnow = .false. ! read snow depth from file
 logical:: readsnowt = .false. ! read snow temperature from file
 logical:: readimperv = .false. ! read impervisness from file
 logical:: dosoilvolumetric = .false. ! convert input volumetric soil (file soil only) to soil wetness
+logical:: dorunoff = .false. ! turn on runoff of water
 
 character(120):: landtypefile = ""
 character(120):: seaicefile = ""
@@ -111,7 +112,7 @@ INTEGER, DIMENSION(nx,ny) :: landicemask ! (0-no ice, 1-glacier)
 INTEGER, DIMENSION(nx,ny) :: seaicemask = 0 ! (0-no ice, 1-seaice)
 INTEGER, DIMENSION(nx,ny) :: icemask ! (0-no ice, 1-ice (glacier or seaice)
 
-REAL (KIND=DBL) snow_mass(nx,ny) ! (m)
+REAL (KIND=DBL) snow_mass(nx,ny) ! (mm)
 REAL (KIND=DBL) snowt(nx,ny) ! show temperature (K)
 
 REAL (KIND=DBL), DIMENSION(nx,ny) :: vege_YES, & ! zero- for baresoil, 1-vegetated
@@ -212,6 +213,7 @@ REAL (KIND=DBL), DIMENSION(nx,ny) :: &
      s_lhf_air, & ! total latent heat flux
      s_lhf_wet, & ! direct evaporation from water storage on leaves
      s_lhf_tr, &  ! transpiration
+     s_fh, &  ! sol surface wetness
      s_evp_canop, & ! canopy latent heat flux (W/m2)
      s_evp_soil, & ! soil latent heat flux
      s_evp_air, & ! total latent heat flux
@@ -273,7 +275,8 @@ REAL (KIND=DBL), DIMENSION(nx,ny) :: &
 REAL (KIND=DBL):: &
       evapo_dry , & ! transpiration rate kg/m2/s = mm/s
       evapo_wet , & ! direct evaporation rate from 'mw'
-      evapo_s ! direct evaporation from soil top
+      evapo_s, &! direct evaporation from soil top
+      fh       ! soil surface weteness [0-1]
 
 ! Storage for initial soilT and soilW for soil nudging
 REAL (KIND=DBL), allocatable ::  soilt_obs(:,:,:) ! profile of temperature to nudge to
@@ -318,7 +321,7 @@ SUBROUTINE slm_init
 ! Assign soil depth
 ! Assign vegetation root fractions in each soil layer
 
-use grid, only: day0, dz
+use grid, only: day0, z
 use vars, only: sstxy, t00, sstxy0, tabs0
 use terrain, only: k_terra
 use params, only: dofcast_ice, docyclic
@@ -440,15 +443,16 @@ do j=1,ny
                          albedovis_s(i,j) = albvis_soil
                          albedonir_s(i,j) = albnir_soil
                          ztop(i,j) = 20.
-                         disp_hgt(i,j) = min(dz/4.,0.65*ztop(i,j))
+                         disp_hgt(i,j) = min(0.4*z(1),0.65*ztop(i,j))
                          z0_sfc(i,j) = 1.09
                          Khai_L(i,j) = 0.25
                          rootL(i,j) = 1.8
                          root_a(i,j) = 6.706
                          root_b(i,j) = 2.175
-                         Rc_min(i,j) = 100.
-                         Rgl(i,j) = 30.
-                         hs_rc(i,j) = 54.53  
+                         Rc_min(i,j) = 250.
+                         Rgl(i,j) = 120.
+                     !    Rgl(i,j) = 30.
+                         hs_rc(i,j) = 0.03   
                          BAI(i,j) = 200.
                          IMPERV(i,j) = 0.
                          vegetated(i,j)=.true.
@@ -458,15 +462,15 @@ do j=1,ny
                          albedovis_s(i,j) = albvis_soil
                          albedonir_s(i,j) = albnir_soil
                          ztop(i,j) = 20.
-                         disp_hgt(i,j) = min(dz/4.,0.65*ztop(i,j))
+                         disp_hgt(i,j) = min(0.4*z(1),0.65*ztop(i,j))
                          z0_sfc(i,j) = 1.00
                          Khai_L(i,j) = 0.25
                          rootL(i,j) = 3.0
                          root_a(i,j) = 7.344
                          root_b(i,j) = 1.303
-                         Rc_min(i,j) = 100.
-                         Rgl(i,j) = 30.
-                         hs_rc(i,j) = 54.53  
+                         Rc_min(i,j) = 250.
+                         Rgl(i,j) = 120.
+                         hs_rc(i,j) = 0.03  
                          BAI(i,j) = 200.
                          IMPERV(i,j) = 0.
                          vegetated(i,j)=.true.
@@ -476,15 +480,15 @@ do j=1,ny
                          albedovis_s(i,j) = albvis_soil
                          albedonir_s(i,j) = albnir_soil
                          ztop(i,j) = 20.
-                         disp_hgt(i,j) = min(dz/4.,0.65*ztop(i,j))
+                         disp_hgt(i,j) = min(0.4*z(1),0.65*ztop(i,j))
                          z0_sfc(i,j) = 1.10
                          Khai_L(i,j) = 0.25
                          rootL(i,j) = 2.0
                          root_a(i,j) = 7.066
                          root_b(i,j) = 1.953
-                         Rc_min(i,j) = 100.
-                         Rgl(i,j) = 30.
-                         hs_rc(i,j) = 54.53
+                         Rc_min(i,j) = 250.
+                         Rgl(i,j) = 120.
+                         hs_rc(i,j) = 0.03
                          BAI(i,j) = 200.
                          IMPERV(i,j) = 0.
                          vegetated(i,j)=.true.
@@ -494,15 +498,15 @@ do j=1,ny
                          albedovis_s(i,j) = albvis_soil
                          albedonir_s(i,j) = albnir_soil
                          ztop(i,j) = 20.
-                         disp_hgt(i,j) = min(dz/4.,0.65*ztop(i,j))
+                         disp_hgt(i,j) = min(0.4*z(1),0.65*ztop(i,j))
                          z0_sfc(i,j) = 0.8
                          Khai_L(i,j) = 0.25
                          rootL(i,j) = 2.0
                          root_a(i,j) = 5.990
                          root_b(i,j) = 1.955
-                         Rc_min(i,j) = 100.
-                         Rgl(i,j) = 30.
-                         hs_rc(i,j) = 54.53
+                         Rc_min(i,j) = 250.
+                         Rgl(i,j) = 120.
+                         hs_rc(i,j) = 0.03
                          BAI(i,j) = 200.
                          IMPERV(i,j) = 0.
                          vegetated(i,j)=.true.
@@ -512,15 +516,15 @@ do j=1,ny
                          albedovis_s(i,j) = albvis_soil
                          albedonir_s(i,j) = albnir_soil
                          ztop(i,j) = 20.
-                         disp_hgt(i,j) = min(dz/4.,0.65*ztop(i,j))
+                         disp_hgt(i,j) = min(0.4*z(1),0.65*ztop(i,j))
                          z0_sfc(i,j) = 0.8
                          Khai_L(i,j) = 0.25
                          rootL(i,j) = 2.4
                          root_a(i,j) = 4.453
                          root_b(i,j) = 1.631
-                         Rc_min(i,j) = 100.
-                         Rgl(i,j) = 30.
-                         hs_rc(i,j) = 54.53
+                         Rc_min(i,j) = 250.
+                         Rgl(i,j) = 120.
+                         hs_rc(i,j) = 0.03
                          BAI(i,j) = 200.
                          IMPERV(i,j) = 0.
                          vegetated(i,j)=.true.
@@ -530,15 +534,15 @@ do j=1,ny
                          albedovis_s(i,j) = albvis_soil
                          albedonir_s(i,j) = albnir_soil
                          ztop(i,j) = 1.
-                         disp_hgt(i,j) = min(dz/4.,0.65*ztop(i,j))
-                         z0_sfc(i,j) = 0.2
+                         disp_hgt(i,j) = min(0.4*z(1),0.65*ztop(i,j))
+                         z0_sfc(i,j) = 0.1
                          Khai_L(i,j) = 0.25
                          rootL(i,j) = 2.5
                          root_a(i,j) = 6.326
                          root_b(i,j) = 1.567
-                         Rc_min(i,j) = 100.
-                         Rgl(i,j) = 30.
-                         hs_rc(i,j) = 54.53
+                         Rc_min(i,j) = 220.
+                         Rgl(i,j) = 100.
+                         hs_rc(i,j) = 0.01
                          BAI(i,j) = 60.
                          IMPERV(i,j) = 0.
                          vegetated(i,j)=.true.
@@ -548,15 +552,15 @@ do j=1,ny
                          albedovis_s(i,j) = albvis_soil
                          albedonir_s(i,j) = albnir_soil
                          ztop(i,j) = 1.
-                         disp_hgt(i,j) = min(dz/4.,0.65*ztop(i,j))
+                         disp_hgt(i,j) = min(0.4*z(1),0.65*ztop(i,j))
                          z0_sfc(i,j) = 0.1
                          Khai_L(i,j) = 0.25
                          rootL(i,j) = 3.1
                          root_a(i,j) = 7.718
                          root_b(i,j) = 1.262
-                         Rc_min(i,j) = 50.
-                         Rgl(i,j) = 30.
-                         hs_rc(i,j) = 54.53
+                         Rc_min(i,j) = 220.
+                         Rgl(i,j) = 100.
+                         hs_rc(i,j) = 0.01
                          BAI(i,j) = 60.
                          IMPERV(i,j) = 0.
                          vegetated(i,j)=.true.
@@ -566,15 +570,15 @@ do j=1,ny
                          albedovis_s(i,j) = albvis_soil
                          albedonir_s(i,j) = albnir_soil
                          ztop(i,j) = 5.
-                         disp_hgt(i,j) = min(dz/4.,0.65*ztop(i,j))
-                         z0_sfc(i,j) = 0.86
+                         disp_hgt(i,j) = min(0.4*z(1),0.65*ztop(i,j))
+                         z0_sfc(i,j) = 0.3
                          Khai_L(i,j) = 0.25
                          rootL(i,j) = 1.7
                          root_a(i,j) = 7.604
                          root_b(i,j) = 2.300
-                         Rc_min(i,j) = 100.
-                         Rgl(i,j) = 30.
-                         hs_rc(i,j) = 54.53
+                         Rc_min(i,j) = 180.
+                         Rgl(i,j) = 100.
+                         hs_rc(i,j) = 0.02
                          BAI(i,j) = 100.
                          IMPERV(i,j) = 0.
                          vegetated(i,j)=.true.
@@ -584,15 +588,15 @@ do j=1,ny
                          albedovis_s(i,j) = albvis_soil
                          albedonir_s(i,j) = albnir_soil
                          ztop(i,j) = 5.
-                         disp_hgt(i,j) = min(dz/4.,0.65*ztop(i,j))
-                         z0_sfc(i,j) = 0.86
+                         disp_hgt(i,j) = min(0.4*z(1),0.65*ztop(i,j))
+                         z0_sfc(i,j) = 0.3
                          Khai_L(i,j) = 0.25
                          rootL(i,j) = 2.4
                          root_a(i,j) = 8.235
                          root_b(i,j) = 1.627
                          Rc_min(i,j) = 100.
-                         Rgl(i,j) = 30.
-                         hs_rc(i,j) = 54.53
+                         Rgl(i,j) = 100.
+                         hs_rc(i,j) = 0.01
                          BAI(i,j) = 100.
                          IMPERV(i,j) = 0.
                          vegetated(i,j)=.true.
@@ -602,15 +606,15 @@ do j=1,ny
                          albedovis_s(i,j) = albvis_soil
                          albedonir_s(i,j) = albnir_soil
                          ztop(i,j) = 0.5
-                         disp_hgt(i,j) = min(dz/4.,0.65*ztop(i,j))
-                         z0_sfc(i,j) = 0.2
+                         disp_hgt(i,j) = min(0.4*z(1),0.65*ztop(i,j))
+                         z0_sfc(i,j) = 0.04
                          Khai_L(i,j) = -0.3
                          rootL(i,j) = 1.5
                          root_a(i,j) = 10.74
                          root_b(i,j) = 2.608
-                         Rc_min(i,j) = 170.
+                         Rc_min(i,j) = 100.
                          Rgl(i,j) = 100.
-                         hs_rc(i,j) = 39.18
+                         hs_rc(i,j) = 0.01
                          BAI(i,j) = 20.
                          IMPERV(i,j) = 0.
                          vegetated(i,j)=.true.
@@ -620,15 +624,15 @@ do j=1,ny
                          albedovis_s(i,j) = albvis_soil
                          albedonir_s(i,j) = albnir_soil
                          ztop(i,j) = 0.5
-                         disp_hgt(i,j) = min(dz/4.,0.65*ztop(i,j))
+                         disp_hgt(i,j) = min(0.4*z(1),0.65*ztop(i,j))
                          z0_sfc(i,j) = 0.2
                          Khai_L(i,j) = -0.3
                          rootL(i,j) = 1.5
                          root_a(i,j) = 5.558
                          root_b(i,j) = 2.614
-                         Rc_min(i,j) = 170.
+                         Rc_min(i,j) = 100.
                          Rgl(i,j) = 100.
-                         hs_rc(i,j) = 39.18
+                         hs_rc(i,j) = 0.01
                          BAI(i,j) = 20.
                          IMPERV(i,j) = 0.
                          vegetated(i,j)=.true.
@@ -638,15 +642,15 @@ do j=1,ny
                          albedovis_s(i,j) = albvis_soil
                          albedonir_s(i,j) = albnir_soil
                          ztop(i,j) = 0.5
-                         disp_hgt(i,j) = min(dz/4.,0.65*ztop(i,j))
-                         z0_sfc(i,j) = 0.25
+                         disp_hgt(i,j) = min(0.4*z(1),0.65*ztop(i,j))
+                         z0_sfc(i,j) = 0.03
                          Khai_L(i,j) = -0.3
                          rootL(i,j) = 1.5
                          root_a(i,j) = 5.558
                          root_b(i,j) = 2.614
                          Rc_min(i,j) = 100.
                          Rgl(i,j) = 100.
-                         hs_rc(i,j) = 39.18
+                         hs_rc(i,j) = 0.01
                          BAI(i,j) = 60.
                          IMPERV(i,j) = 0.
                          vegetated(i,j)=.true.
@@ -657,7 +661,7 @@ do j=1,ny
                          albedovis_s(i,j) = albvis_urban
                          albedonir_s(i,j) = albnir_urban
                          ztop(i,j) = 10.
-                         disp_hgt(i,j) = min(dz/4.,0.65*ztop(i,j))
+                         disp_hgt(i,j) = min(0.4*z(1),0.65*ztop(i,j))
                          z0_sfc(i,j) = 1.0
                          Khai_L(i,j) = -0.3
                          rootL(i,j) = 1.5
@@ -675,15 +679,15 @@ do j=1,ny
                          albedovis_s(i,j) = albvis_soil
                          albedonir_s(i,j) = albnir_soil
                          ztop(i,j) = 0.5
-                         disp_hgt(i,j) = min(dz/4.,0.65*ztop(i,j))
-                         z0_sfc(i,j) = 0.1
+                         disp_hgt(i,j) = min(0.4*z(1),0.65*ztop(i,j))
+                         z0_sfc(i,j) = 0.04
                          Khai_L(i,j) = -0.3
                          rootL(i,j) = 1.5
                          root_a(i,j) = 5.558
                          root_b(i,j) = 2.614
                          Rc_min(i,j) = 100.
                          Rgl(i,j) = 100.
-                         hs_rc(i,j) = 39.18
+                         hs_rc(i,j) = 0.01
                          BAI(i,j) = 20.
                          IMPERV(i,j) = 0.
                          vegetated(i,j)=.true.
@@ -749,6 +753,7 @@ do j=1,ny
         print*,'Error in slm_init! rank=',rank,' i,j=',i,j,'landmask=1 but landtype is',landtype(i,j)
         call task_abort()
      end select 
+
    else 
        ! used for seaice
                          LAI(i,j) = 0.
@@ -896,15 +901,19 @@ if(nrestart.eq.0) then
        do k=1,nsoil
          do iz = 1,nsoil1
            if(node_z(k,i,j).le.zsoil(iz)) then
-             soilw(k,i,j)=min(1.,max(0.,flds(iz-1,i,j)+(flds(iz,i,j)-flds(iz-1,i,j)) &
-                        /(zsoil(iz)-zsoil(iz-1))*(node_z(k,i,j)-zsoil(iz-1))))
+             soilw(k,i,j)=flds(iz-1,i,j)+(flds(iz,i,j)-flds(iz-1,i,j)) &
+                        /(zsoil(iz)-zsoil(iz-1))*(node_z(k,i,j)-zsoil(iz-1))
              exit
            else
-             soilw(k,i,j) = min(1.,max(0.,flds(iz,i,j)))
+             soilw(k,i,j) = flds(iz,i,j)
            end if
          end do
 !        soilw(k,i,j) = soilw(k,i,j)*(theta_FC(k,i,j) - theta_WP(k,i,j))+theta_WP(k,i,j)
-        soilw(k,i,j) = min(1.,soilw(k,i,j)/poro_soil(k,i,j))  ! convert from volumetric content to wetness
+         if(soilw(k,i,j).ge.0.) then
+           soilw(k,i,j) = min(1.,soilw(k,i,j)/poro_soil(k,i,j))  ! convert from volumetric content to wetness
+         else
+           soilw(k,i,j) = max(0.,min(1.,-soilw(k,i,j)))  ! if soilw in dataset is negative, it is already wetness
+         end if
         end do
       else
        soilw(:,i,j) = 0.
@@ -1022,7 +1031,8 @@ NAMELIST /SLM/dosoilwnudging,dosoiltnudging,tausoil,readland,landtype0,LAI0,snow
                        readinitsoil,soilinitfile,landtypefile,readseaice,seaicefile, &
                        readsnow,readsnowt,snowfile,snowtfile,LAIfile,soilfile, &
                        clay0,sand0,soilt0,soilw0, &
-                       readimperv,impervfile,dooutthermal,IMPERV0,dosoilvolumetric
+                       readimperv,impervfile,dooutthermal,IMPERV0,dosoilvolumetric, &
+                       dorunoff
 
 ! READ in from prm
 open(55, file='./CASES/'//trim(case)//'/prm',status='old',form='formatted')
@@ -1063,6 +1073,7 @@ if(masterproc) then
   print*,'dooutthermal = ',dooutthermal
   if(IMPERV0.ne.0.) print*,'IMPERV0 = ',IMPERV0
   print*,'dosoilvolumetric = ',dosoilvolumetric
+  print*,'dorunoff = ',dorunoff
   print*,'-----------------------------------------'
 end if
 
@@ -1312,9 +1323,10 @@ r_d = 1.e8_DBL
 r_c = 1.e8_DBL
 DO j = 1, ny
 DO i = 1,nx
-        t_canop(i,j) = tr(i,j)
      !   t_canop(i,j) = (tr(i,j)+ts(i,j))*0.5
-        t_cas(i,j)   = (tr(i,j)+soilt(1,i,j))*0.5
+     !   t_cas(i,j)   = (tr(i,j)+soilt(1,i,j))*0.5
+        t_cas(i,j)   = tr(i,j)
+        t_canop(i,j) = t_cas(i,j)  ! MK 2025
         ! amount of water held on vegetation
         mw(i,j) = 0.0
         mws(i,j) = 0.0
@@ -1326,7 +1338,8 @@ DO i = 1,nx
           q_gr = qsati(real(soilt(1,i,j)),pressf(i,j))*soilw(1,i,j)
         end if
         ! specific humidity in canopy air space
-        q_cas(i,j)   = (qr(i,j)+q_gr)*0.5_DBL
+        q_cas(i,j)   = qr(i,j) ! MK 2025
+     !   q_cas(i,j)   = (qr(i,j)+q_gr)*0.5_DBL
         ustar(i,j) = 0.1
         tstar(i,j) = 0.
 
@@ -1463,8 +1476,9 @@ s_lhf_tr(i,j) = s_lhf_tr(i,j) + evapo_dry*lcond*dtfactor
 s_evp_canop(i,j) = s_evp_canop(i,j) + evp_canop(i,j)*dtfactor_dbl
 s_evp_soil(i,j) = s_evp_soil(i,j) + evp_soil(i,j)*dtfactor_dbl
 s_evp_air(i,j) = s_evp_air(i,j) + evp_air(i,j)*dtfactor_dbl
-s_evp_wet(i,j) = s_evp_wet(i,j) + evapo_wet*dtfactor
-s_evp_tr(i,j) = s_evp_tr(i,j) + evapo_dry*dtfactor
+s_evp_wet(i,j) = s_evp_wet(i,j) + evapo_wet*dtfactor_dbl
+s_evp_tr(i,j) = s_evp_tr(i,j) + evapo_dry*dtfactor_dbl
+s_fh(i,j) = s_fh(i,j) + fh*dtfactor_dbl
 
 s_tcnp(i,j)= s_tcnp(i,j) + t_canop(i,j) * dtfactor_dbl
 s_tcas(i,j)= s_tcas(i,j) + t_cas(i,j) * dtfactor_dbl
@@ -1523,6 +1537,7 @@ IMPLICIT NONE
  s_lhf_air = 0. ! total latent heat flux
  s_lhf_wet = 0. ! direct evaporation from water storage on leaves
  s_lhf_tr=0.  ! transpiration
+ s_fh=0.  ! sol surface wetness
  s_evp_canop = 0. ! canopy latent heat flux 
  s_evp_soil = 0. ! soil latent heat flux
  s_evp_air = 0. ! total latent heat flux
@@ -1647,7 +1662,7 @@ real (KIND=DBL) :: t,mps, sw, B
 real (KIND=DBL) :: moist_pot1
 moist_pot1 = mps/max(1.e-10_DBL,sw**B)/1000._DBL
 moist_pot1 = max(-1.e8_DBL, moist_pot1)
-fh_calc = min(1._DBL, exp(moist_pot1*real(ggr/rv)/t))
+fh_calc = min(1._DBL, exp(moist_pot1*ggr/(rv*t)))
 END FUNCTION fh_calc
 
 END MODULE slm_vars

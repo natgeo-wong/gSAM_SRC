@@ -153,6 +153,7 @@ if(dtfactor.gt.0.) then
    u200_xy(i,j) = u200_xy(i,j) + u(i,j,k200)*coef *terrau(i,j,k200) 
    v200_xy(i,j) = v200_xy(i,j) + v(i,j,k200)*coef *terrav(i,j,k200) 
    w500_xy(i,j) = w500_xy(i,j) + w(i,j,k500)*coef *terraw(i,j,k500)
+   phi500_xy(i,j) = phi500_xy(i,j) + p(i,j,k500,nb)*coef *terra(i,j,k500)
    vor200_xy(i,j) = vor200_xy(i,j) + coef*imuv(j)*((v(i,j,k200)-v(i-1,j,k200))*coef1 &
                             -(mu(j)*u(i,j,k200)-mu(j-YES3D)*u(i,j-YES3D,k200))*coef2)
   end do

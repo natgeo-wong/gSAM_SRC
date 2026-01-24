@@ -14,6 +14,7 @@ use sgs
 use tracers
 use movies, only: init_movies
 use cup, only: cup_tend
+use terrain
 
 implicit none
 
@@ -380,6 +381,7 @@ end if
 call t_prf(rank)
 
 if(masterproc) print*,"Run has ended normally!"
+call task_barrier() ! make sure every MPI task reached this point before ending.
 call task_stop()
 
 end program sam

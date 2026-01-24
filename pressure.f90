@@ -8,7 +8,7 @@ use params, only: dolatlon, doflat, donodynamics, npressure_iter
 use params, only: dowallx, dowally, doregion, docolumn
 use check_energy
 implicit none
-real(8) p0(nzm),p01(nzm),coef
+real(8) p0(nzm),p01(nzm),coef,pmin,pmax
 integer i,j,k
 
 if(donodynamics.or.docolumn) return
@@ -80,9 +80,11 @@ p0(:) = p0(:)*coef
 ! average in the vertical now:
 
 do k=1,nzm
+ pmin = 0.85*pres(k) ! put some guard against ocasional "flare-up" 
+ pmax = 1.15*pres(k) ! of GMG pressure solver 
  do j=1-YES3D,ny
   do i=0,nx
-     pp(i,j,k) = (p(i,j,k,na)*rho(k)-p0(k))*0.01+pres(k)
+     pp(i,j,k) = min(pmax,max(pmin,(p(i,j,k,na)*rho(k)-p0(k))*0.01+pres(k)))
   end do
  end do
 end do

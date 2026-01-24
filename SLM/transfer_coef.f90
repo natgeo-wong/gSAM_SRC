@@ -3,7 +3,7 @@
 ! Coded using description document  LSM4 in CESM  
 ! (C) Marat Khairoutdinov, 2016
 
-subroutine transfer_coef(tsp, thp, qh, qs, uh, vh, h, z0, disp, iind,jind)
+subroutine transfer_coef(tsp, thp, qh, qs, uh, vh, h, z0_in, disp, iind,jind)
 
 use slm_vars, only : rgas,cp,pii, epsv,DBL,xsi, mom_trans_coef, heat_trans_coef, &
     ustar, tstar, RiB, r_a, vel_m, u_10m, v_10m, temp_2m, q_2m
@@ -19,7 +19,7 @@ real (kind=DBL) :: qs   ! saturated vapor at z0, g/g
 real  uh   ! zonal wind at height h, m/s
 real  vh   ! merid wind at height h, m/s
 real  h    ! height h, m
-real (kind=DBL) :: z0   ! surfase roughness for momentum, m
+real (kind=DBL) :: z0_in   ! surfase roughness for momentum, m
 real (kind=DBL) :: disp   ! displacement height
 INTEGER , INTENT(IN) :: iind, jind ! indices
 
@@ -31,7 +31,7 @@ real (kind=DBL) :: x, x0, xm0, xh0, xsim0, xsih0, xsi1, fm, fh, error
 real (kind=DBL) :: xx, yy
 real (kind=DBL) :: psim1, psim2, psim3, psim4
 real (kind=DBL) :: psih1, psih2, psih3, psih4
-real (kind=DBL) :: z0h, zTh, zt0
+real (kind=DBL) :: z0h, zTh, zt0, z0
 real (kind=DBL), parameter :: xsim = -1.574_DBL
 real (kind=DBL), parameter :: xsih = -0.465_DBL
 real (kind=DBL), parameter :: xm = sqrt(sqrt((1.-16.*xsim)))
@@ -57,9 +57,9 @@ xx(yy) = sqrt(sqrt((1.-16.*yy)))
 
 ! Add additional velocity depending on the stratification
 if((thp-tsp).ge.0._DBL) then
-        vel = max(0.1,sqrt(uh**2+vh**2))
+        vel = max(0.5,sqrt(uh**2+vh**2))
 else
-        vel = max(0.1,sqrt(uh**2+vh**2))
+        vel = max(0.5,sqrt(uh**2+vh**2))
 END IF
 
 ! bulk richardson number
@@ -67,6 +67,9 @@ r=9.81_DBL/tsp*(thp*(1._DBL+epsv*DBLE(qh))-tsp*(1._DBL+epsv*qs))*(DBLE(h)-disp)/
 
 r = max(-10._DBL,min(r, 0.5_DBL))  ! cap r for stability of iterations
 
+
+! adjust z0 for high wind - MK 2025
+z0 = z0_in * ( 1.0_DBL + vel/10.0_DBL)**(-0.6_DBL)
 
 zt0 = 0.135*z0  ! roughness length for scalars: ln(z0/zt0)=2 (from Garatte BL textbook, p.93)
 ! Zeng and Dickinson (1998)
@@ -146,9 +149,15 @@ fh = max(fh,fh/fm*fm0)
 mom_trans_coef = kk**2/(fm*fm)
 heat_trans_coef = kk**2/(fm*fh)
 ustar(iind,jind) = sqrt(mom_trans_coef)*vel
-tstar(iind,jind) = sqrt(heat_trans_coef)*(thp-tsp)
+tstar(iind,jind) = -kk*(thp-tsp)/fh ! corrected y MK 2025
+!tstar(iind,jind) = sqrt(heat_trans_coef)*(thp-tsp) ! incorrect - MK 2025 (not used anywhere though)
 ! set ustar > 0.2 to avoid too calm conditions at night for the turbulent transfer
-ustar(iind,jind) = max(0.2_DBL,ustar(iind,jind))
+ustar(iind,jind) = sqrt(ustar(iind,jind)**2+0.05**2) ! MK 2025
+! recompute C+H and C_D for consistency
+mom_trans_coef  = (ustar(iind,jind)/vel)**2                    ! C_D  MK 2025
+heat_trans_coef = (kk/fh) * (ustar(iind,jind)/vel)             ! C_H  MK 2025
+
+!ustar(iind,jind) = max(0.2_DBL,ustar(iind,jind))
 
 ! aerodynamic resistance between surface and reference level
 r_a = fh/kk/ustar(iind,jind)

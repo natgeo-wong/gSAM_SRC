@@ -11,6 +11,7 @@ use microphysics, only: flag_micro3Dout, index_water_vapor, &
 use tracers
 use buildings
 use pnetcdf_stuff, only: open_file3D_pnetcdf, close_file_pnetcdf, dopnetcdf
+use terrain
 
 implicit none
 
@@ -35,7 +36,7 @@ if(docheck) return
 
 dopnetcdf = save3Dnetcdf
 
-nfields=5 ! number of 3D fields to save
+nfields=6 ! number of 3D fields to save
 if(dosgs.and..not.dodns) then
   nfields=nfields+1
   if(.not.dosmagor) nfields=nfields+1
@@ -184,6 +185,37 @@ end if ! .not.dopnetcdf
   call compress3D(tmp,nx,ny,nzm,name,long_name,units, &
                                  save3Dbin,dompi,rank,nsubdomains,nfiles3D,3)
 
+!if(doregion.and.donudge3D) then
+!
+!  nfields1=nfields1+1
+!  call box_smooth_3d(u(1:nx,1:ny,1:nzm),terrau(1:nx,1:ny,1:nzm),tmp,nx,ny,nzm, &
+!                     nsubdomains_x,nsubdomains_y,10,10,comm,8)
+!  name='U_SM'
+!  long_name='X Wind Component (SMOOTHED)'   
+!  units='m/s'
+!  call compress3D(tmp,nx,ny,nzm,name,long_name,units, &
+!                                 save3Dbin,dompi,rank,nsubdomains,nfiles3D,4)
+!
+!  nfields1=nfields1+1
+!  call box_smooth_3d(v(1:nx,1:ny,1:nzm),terrav(1:nx,1:ny,1:nzm),tmp,nx,ny,nzm, &
+!                     nsubdomains_x,nsubdomains_y,10,10,comm,8)
+!  name='V_SM'
+!  long_name='Y Wind Component (SMOOTHED)'
+!  units='m/s'
+!  call compress3D(tmp,nx,ny,nzm,name,long_name,units, &
+!                                 save3Dbin,dompi,rank,nsubdomains,nfiles3D,3)
+!
+!  nfields1=nfields1+1
+!  call box_smooth_3d_real8(tabs(1:nx,1:ny,1:nzm),terra(1:nx,1:ny,1:nzm),tmp,nx,ny,nzm, &
+!                     nsubdomains_x,nsubdomains_y,10,10,comm,8)
+!  name='TABS_SM'
+!  long_name='Temperature (SMOOTHED)'
+!  units='K'
+!  call compress3D(tmp,nx,ny,nzm,name,long_name,units, &
+!                                 save3Dbin,dompi,rank,nsubdomains,nfiles3D,1)
+!end if
+
+
   nfields1=nfields1+1
   do k=1,nzm
    do j=1,ny
@@ -197,6 +229,21 @@ end if ! .not.dopnetcdf
   units='m/s'
   call compress3D(tmp,nx,ny,nzm,name,long_name,units, &
                                  save3Dbin,dompi,rank,nsubdomains,nfiles3D,2)
+
+  nfields1=nfields1+1
+  do k=1,nzm
+   do j=1,ny
+    do i=1,nx
+      tmp(i,j,k)=p(i,j,k,nb)*rho(k)
+    end do
+   end do
+  end do
+  name='P'
+  long_name='Pressure Perturbation'
+  units='Pa'
+  call compress3D(tmp,nx,ny,nzm,name,long_name,units, &
+                                 save3Dbin,dompi,rank,nsubdomains,nfiles3D,1)
+
 
   nfields1=nfields1+1
   do k=1,nzm

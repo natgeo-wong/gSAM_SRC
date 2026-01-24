@@ -63,6 +63,11 @@ if(lon_gl(1).lt.lonr(0)) then
    call task_abort()
 end if
 
+!if(masterproc)print*,'lonr:',lonr(1:nxr)
+!if(masterproc)print*,'latr:',latr(1:nyr)
+!if(masterproc)print*,'zr:',zr(1:nzr)
+!if(masterproc)print*,'pr:',pr(1:nzr)
+
 if(lon_gl(nxx).gt.lonr(nxr+1)) then
   if(masterproc) print*,'read_field3D_new: cannot interpolate: lon_gl(nxx)=',lon_gl(nxx), &
                                                              'lonr(nxr+1)=',lonr(nxr+1) 
@@ -185,7 +190,7 @@ do k=1,nzz
     fld(0:nxr+1,nyr+1,k2) = fld(0:nxr+1,1,k2)
    end if
   end do
-! wgt = max(0.,min(1.,pr(kk+1)*(pr(kk)-pres(k))/(pres(k)*(pr(kk)-pr(kk+1))))) ! mass weiting -MK 2023
+! wgt = max(0.,min(1.,pr(kk+1)*(pr(kk)-pres(k))/(pres(k)*(pr(kk)-pr(kk+1))))) ! mass weigting -MK 2023
   wgt = (log(pres(k))-log(pr(kk)))/(log(pr(kk+1))-log(pr(kk)))
  end if
  n = 0

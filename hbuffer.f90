@@ -160,7 +160,11 @@ s_tsoil=0.
 s_tcanopy=0.
 lhobs=0.
 shobs=0.
+tauobs=0.
 sst1obs=0.
+t2mobs=0.
+q2mobs=0.
+wind10mobs=0.
 s_sst = 0.
 z_inv=0.
 z2_inv=0.
@@ -716,7 +720,7 @@ if(masterproc) then
         real(precmean*aver*factor,4), real(prec2,4), real(precmax,4), &
         ncmn, nrmn, real(s_arthr*aver*factor,4), &
         real(s_fldsc*aver*factor,4),real(s_fsdsc*aver*factor,4),&
-        real(s_t2m*aver*factor,4),real(s_t2m*aver*factor,4),&
+        real(s_t2m*aver*factor,4),real(s_q2m*aver*factor,4),&
         real(s_u10m*aver*factor,4),real(s_v10m*aver*factor,4),&
         real(s_snowd*aver*factor,4),real(s_snowt*aver*factor,4), &
         real(s_lhfc*aver*factor,4), real(s_shfc*aver*factor,4), &
@@ -735,7 +739,8 @@ if(masterproc) then
         real(cwp*aver*factor*1000.,4), real(iwp*aver*factor*1000.,4), &
         real(rwp*aver*factor*1000.,4), &
         real(swp*aver*factor*1000.,4), real(gwp*aver*factor*1000.,4), &
-        real(s_lhf*aver*factor,4), real(s_shf*aver*factor,4), real(wvpobs*aver*factor,4)
+        real(s_lhf*aver*factor,4), real(s_shf*aver*factor,4), real(wvpobs*aver*factor,4), &
+        real(tauobs*aver,4), real(t2mobs*aver,4), real(q2mobs*aver,4), real(wind10mobs*aver,4) 
   write(ntape) length
   hbuf_real4(1:hbuf_length*nzm) = hbuf(1:hbuf_length*nzm)
   do l = 1,hbuf_length

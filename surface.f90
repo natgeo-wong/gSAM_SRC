@@ -154,9 +154,18 @@ if(.not.SFC_FLX_FXD) then
       tr(i,j) = tabs(i,j,k)
       qvr(i,j) = qv(i,j,k)
       t_sfc(i,j) = sstxy(i,j)+t00
+
+!      if(abs(i-nx/2.-0.5).lt.1..and.abs(j-ny/2.-0.5).lt.1.and.nstep.lt.8640) then
+!           precinst(i,j) = 200./3600.
+!      else
+!           precinst(i,j) = 0.
+!      end if
+
     end do
    end do
  
+
+
    call run_slm(ur, vr, precinst, qvr, tr, t_sfc, zr, presr, pressf, rhosf, &
               swdsvisxy, swdsnirxy, swdsvisdxy, swdsnirdxy, lwdsxy, coszrsxy, &
               precinstsoil(:,:), fluxbu, fluxbv, fluxbq, fluxbt, lhf_land, raf)

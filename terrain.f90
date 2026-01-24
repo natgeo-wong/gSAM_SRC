@@ -241,14 +241,14 @@ case(3) ! kink
 
 case(4) ! squared-cosine hill
  
-       aaa = 0.2*nx_gl*dx ! width
-       bbb = 1000. ! height
+       aaa = nx_gl/4*dx ! width
+       bbb = 3. ! height
        do j=1,ny
-         yyy = y_gl(j+jt)
+         yyy = dy*(j+jt)
          do i=1,nx
-          xxx = dx*(i+it-1)
+          xxx = dx*(i+it)
           zzz = min(0.25,((xxx-(0.5*nx_gl+0.5)*dx)/aaa)**2 &
-   !                 +(YES3D*(yyy-yv_gl(ny_gl/2+1))/aaa)**2 &
+                    +((yyy-(0.5*ny_gl+0.5)*dy)/aaa)**2 &
                     )
           elevation(i,j) = bbb*cos(pi*sqrt(zzz))**2
          end do
@@ -256,8 +256,8 @@ case(4) ! squared-cosine hill
   
 case(5) ! squared-cosine valley
 
-       aaa = 500. ! half-width
-       bbb = 200. ! depth
+       aaa = nx_gl/8.*dx ! half-width
+       bbb = 10. ! depth
        do j=1,ny
          yyy = y_gl(ny_gl)
          do i=1,nx

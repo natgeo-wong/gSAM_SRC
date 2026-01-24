@@ -41,6 +41,9 @@ subroutine init()
   radqrcsw = 0.
  
   tlat = 0. 
+  tdiss = 0. 
+  tpdiss = 0. 
+  tbuoy = 0. 
   tlatqi = 0.
   tlatqc = 0.
   tadv = 0.

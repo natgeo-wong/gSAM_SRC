@@ -15,8 +15,8 @@ use mpi_stuff, only: comm, dompi, rank, masterproc
 
 implicit none
 
-character(6), parameter :: version = '1.7.2'
-character(8), parameter :: version_date = 'Feb 2025'
+character(6), parameter :: version = '1.8.4'
+character(8), parameter :: version_date = 'Oct 2025'
         
 !----------------------------------------------------------------------------------------
 integer, parameter :: nx = nx_gl/nsubdomains_x ! subdomain's number of grid points in x 
@@ -182,7 +182,7 @@ integer:: nstatfrq =1 ! frequency of computing statistics
 logical:: restart_sep =.false.  ! write separate restart files for sub-domains
 integer:: nrestart_skip =0 ! number of skips of writing restart (default 0)
 integer:: nrestart_steps = 1 ! frequency of writing restart  
-logical:: dosaferestart = .false. ! if .true., wrute restart in alternating RESTART or RESTART1 directories for given run
+logical:: dosaferestart = .false. ! if .true., write restart in alternating RESTART or RESTART1 directories for given run
 
 character(80):: caseid =''! id-string to identify a run	
 character(80):: caseid_restart =''! id-string for branch restart file 
@@ -224,6 +224,7 @@ logical:: save2Drada =.false.   ! flag to save radiation averaged radiation fiel
 logical:: save2Dradac =.false.   ! flag to save radiation accumulated fields 
 logical:: dogzip2D =.false.    ! gzip compress a 2D output file if save2Dsep=.true.   
 logical:: save2Dnetcdf = .false. ! write 2D output in NetCDF format (requires pNetCDF library)
+logical:: snow2Dout =.false.   ! Output snow 2D fields 
 
 integer:: nsaveM =1     ! frequency of writting MISC fields (steps)
 integer:: nsaveMstart =99999999! timestep to start writting MISC fields

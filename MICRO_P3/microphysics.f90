@@ -13,11 +13,11 @@ module microphysics
 !bloss: Gather all use statements at top of module.
 use grid, only: nx, ny, nz, nzm, & ! grid dimensions; nzm=nz-1 - # of levels for all scalars
                 dimx1_s,dimx2_s,dimy1_s,dimy2_s, & ! actual scalar-array dimensions
-                masterproc, dostatis, &  !BG a la Bloss
-                dz, adz, nstep, nprint, z, zi, pres, &
+                masterproc, rank, dostatis, &  !BG a la Bloss
+                dx, dz, adz, nstep, nprint, z, zi, pres, &
                 nrestart, case, caseid, &
                 compute_reffc, compute_reffi, & !bloss compute_reffl, &
-                nstatis, icycle, dt, dtn, wgty
+                nstatis, icycle, dt, dtn, wgty, mu
 use params, only: doprecip, docloud, fac_cond, fac_sub, lcond
 use vars, only: t, tabs, w, qv, qcl, qci, qpl, qpi, qpg, cld, &
      fluxbq, fluxtq, prectot, precsfc, precsfcsnow, prec_xy, preca_xy, precflux, total_water_prec, &
@@ -113,7 +113,7 @@ real stend(nzm,1:nmicro_fields) ! tendency due to sedimentation
 real mksed(nzm,1:nmicro_fields) ! ! sedimentation vertical flux
 real mk0(nzm,1:nmicro_fields) ! horizontal average of each array in micro_fields !bloss
 real mk_ref(nzm,1:nmicro_fields) ! bloss: placeholder.  Could hold reference microphysical profiles
-!real micro_proc_rates_stat(nzm,1:nmicro_proc) !BG make column out of the 3d proc rates
+real micro_proc_rates_stat(nzm,1:nmicro_process_rates) !BG make column out of the 3d proc rates
 
 
 ! number of fields output from micro_write_fields2D, micro_write_fields3D
@@ -192,7 +192,7 @@ function micro_scheme_name()
   character(len=32) :: micro_scheme_name
   ! Return the scheme name, normally the same as the directory name with leading
   ! "MICRO_" removed
-  micro_scheme_name = "p3"
+  micro_scheme_name = "p3blaz"
 end function   micro_scheme_name
 !----------------------------------------------------------------------
 
@@ -205,6 +205,7 @@ subroutine micro_setparm()
 !bloss  use vars !BG added
   use params, only: dosubgridcloudfraction
   integer ierr, ios, ios_missing_namelist, place_holder
+  integer :: iice, count
   character(len=32) :: radname
 !BG a la' Bloss
    NAMELIST /MICRO_P3/ &
@@ -212,6 +213,7 @@ subroutine micro_setparm()
       log_predictNc,  &  ! logic variable,  .T. (.F.) for prediction
       Nc0,            &  ! initial/specified cloud droplet number conc (#/cm3)
       dofix_pgam, pgam_fixed, & ! fix value of gamma exponent for cloud DSD (default = 10.3)
+      doSAMsvp, & ! use ECMWF-based SVP formulas in SRC/sat.f90 which are valid below -80C
       aerosol_mode1_radius, & ! if log_predictNc==true, the cloud droplets will be activated
       aerosol_mode1_sigmag, & !   from one aerosol mode whose properties can be input here.
       aerosol_mode1_number, & !   If the activation code is extended, a second mode will be
@@ -219,13 +221,27 @@ subroutine micro_setparm()
       aerosol_mode2_sigmag, & !   number in kg^(-1).
       aerosol_mode2_number, &
       nCat,           &  ! number of free ice categories
+      iIceNucleationScheme, & ! choice of ice nucleation scheme (=1, default P3)
+      do_meyers       , &  ! Use meyers instead of cooper for mixed phase ice
+      NumCirrusSulf   , & ! Max number of sulphate aerosol used for homog aerosol freezing [#/cm3]
+      NumCirrusINP    , & ! Number of dust/heterogeneous INP at cirrus temperatures [#/cm3]
       MaxTotalIceNumber, &  ! maximum number concentration for all ice categories combined.
+      do_mesoscale_variab, & ! Use GCM-type subgrid variability of supersaturation for ice nucleation
       model,          &  !
       n_diag_2d,      &  ! the number of 2-D diagnositic variables output in P3_MAIN subroutine
       n_diag_3d,      &  ! the number of 3-D diagnositic variables output in P3_MAIN subroutine
       douse_reffc, douse_reffi, & ! leave this as true (the default) except for testing
-      do_output_micro_process_rates, doeiscld, do_scale_dependence_of_autoconv, &
-      doallice_radiatively_active, icefall_fudge
+      do_output_micro_process_rates, & 
+      do_output_3d_micro_process_rates, &
+      doeiscld, &
+      do_scale_dependence_of_autoconv, &
+      doallice_radiatively_active, &
+      icefall_fudge, &
+      doSplitIceOptics, &
+      iSplitIceOption, &
+      doSizeDependentIceFallFudge, &
+      icefall_fudge_small, icefall_fudge_medium, icefall_fudge_large, &
+      IceNucleiRadius
 
    !bloss: Create dummy namelist, so that we can figure out error code
    !       for a mising namelist.  This lets us differentiate between
@@ -283,25 +299,58 @@ subroutine micro_setparm()
 !BG end copy Bloss###################################
 
   dosubgridcloudfraction = doeiscld
+  if(.NOT.allocated(iqit)) then
+     !bloss: Future-proof the interface to allow the use of
+     !  multiple categories of ice, which is required to enable
+     !  ice multiplication (for example).
+     ALLOCATE(iqit(nCat), inci(nCat), iqir(nCat), iqib(nCat), &
+         STAT=ierr)
+    if(ierr.ne.0) then
+      write(*,*) 'Failed to allocate microphysical index arrays on proc ', rank
+      call task_abort()
+    end if
+  end if
 
   iqv = 1 ! water vapor + liquid cloud water mass mixing ratio (kg H2O/kg dry air)
   !iqcl = 2 ! cloud water mass mixing ratio (kg /kg)
   incl = 2 ! cloud water number mixing ratio  (#/kg dry air)
   iqr = 3   ! rain mass mixing ratio (kg/kg)
   inr = 4   ! rain number mixing ratio (#/kg)
-  iqit = 5  ! total ice mass mixing raio [kg H2O / kg dry air] =iqci in Bloss
-  inci = 6  ! total ice number mixing ratio (#/kg)
-  iqir = 7  ! rime ice mass mixing raio (kg/kg)
-  iqib = 8  ! rime ice volume mixing ratio (m^-3/kg)
-  iqcl = 9   ! liquid cloud water mass mixing ratio (kg/kg)
 
-  ! include these two variables in the micro_field array even though they
-  !   should not be advected.  This is done to preserve consistent restarts
-  !   as these variables are used to compute the saturation ratio at the beginning 
-  !   of the microphysics.
-  iqv_old = 10
-  itabs_old = 11
+  if(nCat.eq.1) then
+     iqit(1) = 5 ! total ice mass mixing raio [kg H2O / kg dry air] =iqci in Bloss
+     inci(1) = 6  ! total ice number mixing ratio (#/kg)
+     iqir(1) = 7  ! rime ice mass mixing raio (kg/kg)
+     iqib(1) = 8  ! rime ice volume mixing ratio (m^-3/kg)
+     iqcl = 9   ! liquid cloud water mass mixing ratio (kg/kg)
 
+     ! include these two variables in the micro_field array even though they
+     !   should not be advected.  This is done to preserve consistent restarts
+     !   as these variables are used to compute the saturation ratio at the beginning 
+     !   of the microphysics.
+     iqv_old = 10
+     itabs_old = 11
+
+  else
+     ! multiple ice categories (for future use)
+     count = inr
+     do iice = 1,nCat
+        iqit(iice) = count + 1 ! total ice mass mixing raio [kg H2O / kg dry air] =iqci in Bloss
+        inci(iice) = count + 2  ! total ice number mixing ratio (#/kg)
+        iqir(iice) = count + 3  ! rime ice mass mixing raio (kg/kg)
+        iqib(iice) = count + 4  ! rime ice volume mixing ratio (m^-3/kg)
+        count = count + 4
+     end do
+     iqcl = count + 1   ! liquid cloud water mass mixing ratio (kg/kg)
+
+     ! include these two variables in the micro_field array even though they
+     !   should not be advected.  This is done to preserve consistent restarts
+     !   as these variables are used to compute the saturation ratio at the beginning 
+     !   of the microphysics.
+     iqv_old = count + 2
+     itabs_old = count + 3
+  end if
+     
   n_diag_2d = 1
   n_diag_3d = 1
 
@@ -317,12 +366,6 @@ subroutine micro_setparm()
 
   fluxbmk = 0.
   fluxtmk = 0.
-  mkwle = 0.
-  mkwsb = 0.
-  mkadv = 0.
-  mkdiff = 0.
-  mkdiff = 0.
-  mklsadv = 0.
   effR_ice =0.
 
   nmicro_proc = nmicro_process_rates !BG no need for renaming if always all micro proc
@@ -332,7 +375,6 @@ subroutine micro_setparm()
        flag_number(nmicro_fields), flag_advect(nmicro_fields), flag_micro3Dout(nmicro_fields), &
        mkname(nmicro_fields), mklongname(nmicro_fields), flag_micro2DZout(nmicro_fields), &
        mkunits(nmicro_fields), mkoutputscale(nmicro_fields), &
-       micro_proc_rates(nx,ny,nzm,nmicro_proc), &
        trtau(nzm,nmicro_fields),qxoeffr(nzm,nmicro_fields), &    
        STAT=ierr)
 
@@ -343,15 +385,19 @@ subroutine micro_setparm()
 
   qpel(:,:,:) = 0.
   qhail(:,:,:) = 0.
+  qpel(:,:,:) = 0.
 
-
+  if(do_output_3d_micro_process_rates) then
+     allocate(micro_proc_rates(nx,ny,nzm,nmicro_proc), STAT=ierr)
+  end if
+  
   flag_micro3Dout = 0
   flag_micro2DZout = 0
 
   flag_number(:) = 0
   flag_number(incl) = 1
   flag_number(inr) = 1
-  flag_number(inci) = 1
+  flag_number(inci(1)) = 1
 
   flag_advect(:) = 1 ! advect everything by default
   flag_advect(iqv_old) = 0
@@ -360,12 +406,35 @@ subroutine micro_setparm()
   if(douse_reffi) then
     radname = TRIM(rad_scheme_name())
     if(radname(1:4).eq."rrtm") then
-      ! Since the RRTMG lookup table for ice optical properties is based on generalized
+       ! Since the RRTMG lookup table for ice optical properties is based on generalized
       !   effective size (Dge), we will compute Dge using the microphysical properties
       !   of ice and pass this along to the radiation in the reffi and reffs arrays.
       reff_ice_holds_Dge = .true.
-    end if
-  end if
+      
+      if(doallice_radiatively_active.OR.doSplitIceOptics) then
+         ALLOCATE(CloudIceMassMixingRatio(nx,ny,nzm), STAT=ierr)
+         CloudIceMassMixingRatio(:,:,:) = 0.
+      end if
+
+      if(dosnow_radiatively_active) then
+         if(masterproc) write(*,*) '*****ERROR in MICRO_P3BLAZ/microphysics.f90:'
+         if(masterproc) write(*,*) '     dosnow_radiatively_active==.true. is not supported.'
+         if(masterproc) write(*,*) '     Model stopping...   *****'
+         call task_abort()
+      end if
+
+      !bloss: Consider having two separate categories of ice being passed
+      ! to the radiation when using nCat>1
+!!$      if(doSplitIceOptics) then
+!!$         ! If all ice is radiatively active, RRTM can see larger ice
+!!$         !   in SnowMassMixingRatio(:,:,:) with size reffs(:,:,:)
+!!$         dosnow_radiatively_active = .true.
+!!$         ALLOCATE(SnowMassMixingRatio(nx,ny,nzm),CloudIceMassMixingRatio(nx,ny,nzm), STAT=ierr)
+!!$         CloudIceMassMixingRatio(:,:,:) = 0.
+!!$         SnowMassMixingRatio(:,:,:) = 0.
+!!$      end if
+    end if ! if RRTM radiation
+  end if ! if(douse_reffi)
 
 end subroutine micro_setparm
 
@@ -409,10 +478,14 @@ subroutine micro_init()
   use params, only: readinit
   implicit none
 
-  integer :: k, status
+  integer :: k, iice, status
   real :: tmp_pgam, tmp_lambda
   real :: qc0(nzm)
 
+  character(LEN=2) :: cat_string
+  character(LEN=20) :: cat_longstring
+  
+  
   ! This tells the radiation whether or not to use the cloud effective sizes
   !   computed by the microphysics.  This is true by default.
   compute_reffc = douse_reffc
@@ -423,10 +496,13 @@ subroutine micro_init()
   flag_micro3Dout(incl) = 1
   flag_micro3Dout(iqr) = 1
   flag_micro3Dout(inr) = 1
-  flag_micro3Dout(inci) = 1
   flag_micro3Dout(iqcl) = 1
-  flag_micro3Dout(iqir) = 1
-  flag_micro3Dout(iqib) = 1
+  do iice = 1,nCat
+     flag_micro3Dout(iqit(iice)) = 1
+     flag_micro3Dout(inci(iice)) = 1
+     flag_micro3Dout(iqir(iice)) = 1
+     flag_micro3Dout(iqib(iice)) = 1
+  end do
   total_micro_3Dout = sum(flag_micro3Dout)+5
   flag_micro2DZout = 1
   flag_micro2DZout(iqv_old) = 0
@@ -437,6 +513,11 @@ subroutine micro_init()
      micro_field = 0.
      reffc = 25.
      reffi = 25.
+
+     if(doallice_radiatively_active.OR.doSplitIceOptics) then
+        CloudIceMassMixingRatio(:,:,:) = 0.
+     end if
+
      !bloss/duplicates micro_field(:,:,:,iqcl)
      !bloss     cloudliq =0.0
 
@@ -515,7 +596,8 @@ subroutine micro_init()
   mkwsb = 0.
   mkadv = 0.
   mkdiff = 0.
-
+  mklsadv = 0.
+  
   !qpsrc = 0.
   !qpevp = 0.
 
@@ -551,26 +633,41 @@ subroutine micro_init()
   mkunits(inr) = '#/cm3' ! bloss: output as number mixing ratio
   mkoutputscale(inr) = 1.e-6
 
-  mkname(iqit) = 'QI'
-  mklongname(iqit) = 'CLOUD ICE mass mixing ratio (Deposition + Rime Ice)'
-  mkunits(iqit) = 'g/kg'
-  mkoutputscale(iqit) = 1.e3
+  do iice = 1,nCat
+     if(nCat.eq.1) then
+        cat_string = ''
+        cat_longstring = ''
+     elseif(iice.le.9) then
+        write(cat_string,'(I1)') iice
+        cat_longstring = ', Category '//TRIM(cat_string)
+     elseif(iice.le.99) then
+        write(cat_string,'(I2)') iice
+        cat_longstring = ', Category '//TRIM(cat_string)
+     else
+        STOP 'nCat > 100 not supported in micro_init() in MICRO_P3'
+     end if
 
-  mkname(inci) = 'NI'
-  mklongname(inci) = 'CLOUD ICE NUMBER CONCENTRATION'
-  mkunits(inci) = '#/cm3' ! bloss: output as number mixing ratio
-  mkoutputscale(inci) = 1.e-6
+     mkname(iqit(iice)) = 'QI'//TRIM(cat_string)
+     mklongname(iqit(iice)) = 'CLOUD ICE mass mixing ratio (Deposition + Rime Ice)'//TRIM(cat_longstring)
+     mkunits(iqit(iice)) = 'g/kg'
+     mkoutputscale(iqit(iice)) = 1.e3
 
-  mkname(iqir) = 'QIR'
-  mklongname(iqir) = 'rime ice mass mixing ratio '
-  mkunits(iqir) = 'g/kg'
-  mkoutputscale(iqir) = 1.e3
+     mkname(inci(iice)) = 'NI'//TRIM(cat_string)
+     mklongname(inci(iice)) = 'CLOUD ICE NUMBER CONCENTRATION'//TRIM(cat_longstring)
+     mkunits(inci(iice)) = '#/cm3' ! bloss: output as number mixing ratio
+     mkoutputscale(inci(iice)) = 1.e-6
 
-  mkname(iqib) = 'QIB'
-  mklongname(iqib) = 'rime ice volume mixing ratio'
-  mkunits(iqib) = 'cm3/kg'
-  mkoutputscale(iqib) = 1.e6
+     mkname(iqir(iice)) = 'QIR'//TRIM(cat_string)
+     mklongname(iqir(iice)) = 'rime ice mass mixing ratio'//TRIM(cat_longstring)
+     mkunits(iqir(iice)) = 'g/kg'
+     mkoutputscale(iqir(iice)) = 1.e3
 
+     mkname(iqib(iice)) = 'QIB'//TRIM(cat_string)
+     mklongname(iqib(iice)) = 'rime ice volume mixing ratio'//TRIM(cat_longstring)
+     mkunits(iqib(iice)) = 'cm3/kg'
+     mkoutputscale(iqib(iice)) = 1.e6
+  end do
+  
   mkname(iqcl) = 'QC'
   mklongname(iqcl) = 'liquid cloud water mass mixing ratio (diagnosed)'
   mkunits(iqcl) = 'g/kg'
@@ -610,26 +707,30 @@ end subroutine micro_flux
 subroutine micro_proc()
 
    use terrain, only: k_terra
-   use grid, only: dx, mu
    implicit none
-   real :: tmpqc(nx, nzm), tmpnc(nx, nzm), tmpqr(nx, nzm), tmpnr(nx, nzm), &
-           tmpqv(nx, nzm), tmptabs(nx, nzm), tmpth(nx, nzm), tmpw(nx, nzm), &
-           tmppres(nx, nzm), tmprho(nx, nzm), tmpdz(nx, nzm), ssat(nx, nzm), &
-           diag_zdbz(nx, nzm), diag_effc(nx, nzm), diag_effi(nx, nzm), diag_vmi(nx, nzm), &
-           diag_di(nx, nzm), diag_rhopo(nx, nzm),tmpqv_old(nx,nzm),tmpth_old(nx,nzm), &
-           tmp_cl_pgam(nx, nzm), tmp_cl_lambda(nx,nzm)
-
+   real :: tmpqc(1, nzm), tmpnc(1, nzm), tmpqr(1, nzm), tmpnr(1, nzm), &
+           tmpqv(1, nzm), tmptabs(1, nzm), tmpth(1, nzm), tmpw(1, nzm), &
+           tmppres(1, nzm), tmprho(1, nzm), tmpdz(1, nzm), ssat(1, nzm), &
+           diag_zdbz(1, nzm), diag_effc(1, nzm), &
+           diag_effi(1, nzm, nCat), diag_vmi(1, nzm, nCat), &
+           diag_di(1, nzm, nCat), diag_rhopo(1, nzm, nCat), &
+           tmpqv_old(1,nzm),tmpth_old(1,nzm), &
+           tmp_cl_pgam(1, nzm), tmp_cl_lambda(1,nzm), &
+           diag_qice_clice(1, nzm), diag_Dge_clice(1, nzm), &
+           diag_qice_snow(1, nzm), diag_Dge_snow(1, nzm), &
+           diag_qice_graup(1, nzm), diag_Dge_graup(1, nzm)
+   
    !bloss: P3 allows multiple ice species.  We are restricting to one for now, but to make
    !  the interface consistent, declare these as three-dimensional arrays for now.
-   real :: tmpqit(nx, nzm, nCat), tmpqir(nx, nzm, nCat), tmpnit(nx, nzm, nCat), tmpbir(nx, nzm, nCat)
+   real :: tmpqit(1, nzm, nCat), tmpqir(1, nzm, nCat), tmpnit(1, nzm, nCat), tmpbir(1, nzm, nCat)
 
-   real :: tmp_micro_proc_rates(nx,nzm,nmicro_proc) !!!BG what is passed from p3 main
+   real :: tmp_micro_proc_rates(1,nzm,nmicro_proc) !!!BG what is passed from p3 main
 
-   real :: diag_2d(nx,n_diag_2d), diag_3d(nx,nzm,n_diag_3d)
+   real :: diag_2d(1,n_diag_2d), diag_3d(1,nzm,n_diag_3d)
 
-   real ::  tmptabs_3d(nx,ny,nzm) !,tmpw_3d(nx,ny,nzm) BG
+   real ::  tmptabs_3d(1,ny,nzm) !,tmpw_3d(1,ny,nzm) BG
 
-   real :: pcprt_liq(nx), pcprt_sol(nx)
+   real :: pcprt_liq(1), pcprt_sol(1)
    integer :: i, j, k, its, ite, kts, kte,itstep,m, n, kk
 
    ! extra inputs for p3_main in WRFV4
@@ -641,18 +742,20 @@ subroutine micro_proc()
    logical                 :: scpf_on = .false.     ! switch for activation of SCPF scheme
    real                    :: scpf_pfrac            ! precipitation fraction factor (SCPF)
    real                    :: scpf_resfact          ! model resolution factor (SCPF)
-   real, dimension(nx,nzm) :: SCF_out        ! cloud fraction computed by SCPF
+   real, dimension(1,nzm) :: SCF_out        ! cloud fraction computed by SCPF
 
-   real, dimension(nx) :: prt_drzl, prt_rain, prt_crys, prt_snow, prt_grpl, prt_pell, prt_hail, prt_sndp
-   real, dimension(nx,nzm,n_qiType  ):: qi_type      ! mass mixing ratio, diag ice type    kg kg-1
+   real, dimension(1) :: prt_drzl, prt_rain, prt_crys, prt_snow, prt_grpl, prt_pell, prt_hail, prt_sndp
+   real, dimension(1,nzm,n_qiType  ):: qi_type      ! mass mixing ratio, diag ice type    kg kg-1
 
 
    !bloss: get microphysical and sedimentation tendencies of all fields.
-   real, dimension(nx, nzm, nmicro_fields) :: tmp_mtend, tmp_stend
+   real, dimension(1, nzm, nmicro_fields) :: tmp_mtend, tmp_stend
    integer :: icol, lchnk
    real :: tmpc, tmpr, tmpi
 
    logical :: do_accumulate_micro_proc_rates !BG added a la M2005/PB
+
+   integer :: iice
 
    call t_startf ('micro_proc')
 
@@ -673,7 +776,7 @@ subroutine micro_proc()
 !BG added a la M2005/bloss
 if(dostatis) then ! initialize arrays for statistics
    micro_proc_rates(:,:,:,:) = 0.
-   !micro_proc_rates_stat(:,:)= 0.
+   micro_proc_rates_stat(:,:)= 0.
    do_accumulate_micro_proc_rates = dostatis.AND.do_output_micro_process_rates !do_output_micro_process_rates
 
    trtau(:,:) = 0.
@@ -687,56 +790,51 @@ end if
    stend(:,:) = 0. !bloss
    mksed(:,:) = 0.
    do j = 1, ny
-
-     tmpqc(1:nx, 1:nzm ) = micro_field(1:nx, j, 1:nzm, iqcl)
-     tmpnc(1:nx, 1:nzm) = micro_field(1:nx, j, 1:nzm, incl)
-     tmpqr(1:nx, 1:nzm) = micro_field(1:nx, j, 1:nzm, iqr)
-     tmpnr(1:nx, 1:nzm) = micro_field(1:nx, j, 1:nzm, inr)
-     tmpqv(1:nx, 1:nzm) = micro_field(1:nx, j, 1:nzm, iqv) - tmpqc(1:nx, 1:nzm)  !water vapor
-     tmpqv_old(1:nx, 1:nzm) = micro_field(1:nx,j,1:nzm,iqv_old)  !water vapor from last time step
+    do i = 1, nx !bloss(2024-12: iloop)
+     !bloss(2024-12): Move x-loop outsize to reduce size of temporary arrays.
+     tmpqc(1, 1:nzm ) = micro_field(i, j, 1:nzm, iqcl)
+     tmpnc(1, 1:nzm) = micro_field(i, j, 1:nzm, incl)
+     tmpqr(1, 1:nzm) = micro_field(i, j, 1:nzm, iqr)
+     tmpnr(1, 1:nzm) = micro_field(i, j, 1:nzm, inr)
+     tmpqv(1, 1:nzm) = micro_field(i, j, 1:nzm, iqv) - tmpqc(1, 1:nzm)  !water vapor
+     tmpqv_old(1, 1:nzm) = micro_field(i,j,1:nzm,iqv_old)  !water vapor from last time step
 
      !bloss: These temporary arrays have an extra argument in case we permit multiple ice
      !  species later
-     tmpqit(1:nx, 1:nzm, 1) = micro_field(1:nx, j, 1:nzm, iqit)! total ice mass mixing ratio
-     tmpqir(1:nx, 1:nzm, 1) = micro_field(1:nx, j, 1:nzm, iqir)! rime ice mass mixing ratio
-     tmpnit(1:nx, 1:nzm, 1) = micro_field(1:nx, j, 1:nzm, inci)! total ice number mixing ratio
-     tmpbir(1:nx, 1:nzm, 1) = micro_field(1:nx, j, 1:nzm, iqib)! rime ice volume mixing ratio
+     do iice = 1,nCat
+        tmpqit(1, 1:nzm, iice) = micro_field(i, j, 1:nzm, iqit(iice))! total ice mass mixing ratio
+        tmpqir(1, 1:nzm, iice) = micro_field(i, j, 1:nzm, iqir(iice))! rime ice mass mixing ratio
+        tmpnit(1, 1:nzm, iice) = micro_field(i, j, 1:nzm, inci(iice))! total ice number mixing ratio
+        tmpbir(1, 1:nzm, iice) = micro_field(i, j, 1:nzm, iqib(iice))! rime ice volume mixing ratio
+     end do
 
-    tmp_micro_proc_rates(1:nx,1:nzm,1:nmicro_proc) = micro_proc_rates(1:nx,j,1:nzm,1:nmicro_proc) !BG initialize
-    
-    deltax = dx*mu(j)
+     deltax = dx*mu(j)
 
     !bloss: add look over k so that memory access is more efficient
     do k = 1,nzm
-      do i = 1, nx
-        tmptabs(i, k) = t(i,j,k)  &  ! liquid water-ice static energy over Cp
+!bloss(2024-12: iloop)(2024-12)      do i = 1, nx
+        tmptabs(1, k) = t(i,j,k)  &  ! liquid water-ice static energy over Cp
              - gamaz(k) &                             ! potential energy
-             + fac_cond * (tmpqr(i,k)+tmpqc(i,k)) &  ! qt: liquid latent energy
-             + fac_sub  * (tmpqit(i, k, 1)) ! ice latent energy
+             + fac_cond * (tmpqr(1,k)+tmpqc(1,k)) &  ! qt: liquid latent energy
+             + fac_sub  * SUM(tmpqit(1, k, 1:nCat)) ! ice latent energy
 
         !convert to potential temperature:
-        tmpth(i, k) = tmptabs(i,k)*(1.e+5/(pres(k)*100.0))**0.286 !note pres is mb
-        tmpth_old(i, k) = micro_field(i,j,k,itabs_old)*(1.e+5/(pres(k)*100.0))**0.286 !note pres is mb
+        tmpth(1, k) = tmptabs(1,k)*(1.e+5/(pres(k)*100.0))**0.286 !note pres is mb
+        tmpth_old(1, k) = micro_field(i,j,k,itabs_old)*(1.e+5/(pres(k)*100.0))**0.286 !note pres is mb
 
         !copy from the Morrison microphysics
-        tmpw(i,k) = ((zi(k+1)-z(k))*w(i,j,k)+ &
+        tmpw(1,k) = ((zi(k+1)-z(k))*w(i,j,k)+ &
              (z(k)-zi(k))*w(i,j,k+1))/(zi(k+1)-zi(k))
 
-        tmpw_3d(i,j,k) = ((zi(k+1)-z(k))*w(i,j,k)+ &
+        tmpw_3d(1,j,k) = ((zi(k+1)-z(k))*w(i,j,k)+ &
              (z(k)-zi(k))*w(i,j,k+1))/(zi(k+1)-zi(k))
 
-        tmppres(i,k) = 100.0*pres(k)
-        tmprho(i,k) = rho(k)
+        tmppres(1,k) = 100.0*pres(k)
+        tmprho(1,k) = rho(k)
 
-        tmpdz(i,k) = adz(k)*dz
-      end do
-    end do
-
-
-     its = 1
-     ite = nx
-     kts = 1
-     kte = nzm
+        tmpdz(1,k) = adz(k)*dz
+!bloss(2024-12: iloop)(2024-12)      end do
+    end do ! do k = 1,nzm
 
      ! P3 arguments added in WRFV4 !!! TODO: Declare these above !!!
      clbfact_dep = 1. ! calibration factor for deposition
@@ -748,10 +846,10 @@ end if
      SCF_out(:,:) = 0.
      diag_zdbz(:,:) = 0.
      diag_effc(:,:) = 0.
-     diag_effi(:,:) = 0.
-     diag_vmi(:,:) = 0.
-     diag_di(:,:) = 0.
-     diag_rhopo(:,:) = 0.
+     diag_effi(:,:,:) = 0.
+     diag_vmi(:,:,:) = 0.
+     diag_di(:,:,:) = 0.
+     diag_rhopo(:,:,:) = 0.
      diag_2d(:,:) = 0.
      diag_3d(:,:,:) = 0.
      qi_type(:,:,:) = 0.
@@ -762,120 +860,184 @@ end if
       !bloss: These arrays now hold entries for all microphysical fields.
       tmp_stend(:,:,:) = 0.0
       tmp_mtend(:,:,:) = 0.0
+      tmp_micro_proc_rates(:,:,:) = 0. ! zero out at each time step
 
       itstep = nstep
-      do i=1,nx
+!bloss(2024-12: iloop)(2024-12)      do i=1,nx
         kk = k_terra(i,j) ! compute microphysics above the terrain only, MK
-        call p3_main( qc=tmpqc(i:i,kk:), nc=tmpnc(i:i,kk:), qr=tmpqr(i:i,kk:), &
-              nr=tmpnr(i:i,kk:), th_old=tmpth_old(i:i,kk:), th=tmpth(i:i,kk:), &
-              qv_old=tmpqv_old(i:i,kk:), qv=tmpqv(i:i,kk:), &
-              dt=dtn, qitot=tmpqit(i:i,kk:,:), qirim=tmpqir(i:i,kk:,:), nitot=tmpnit(i:i,kk:,:), &
-              birim=tmpbir(i:i,kk:,:), ssat=ssat(i:i,kk:), uzpl=tmpw(i:i,kk:), &
-              pres=tmppres(i:i,kk:), dzq=tmpdz(i:i,kk:), it=itstep, &
-              prt_liq=pcprt_liq(i:i), prt_sol=pcprt_sol(i:i), &
-              its=1, ite=1, kts=1, kte=nzm-kk+1, nCat=nCat,            &
-              diag_ze=diag_zdbz(i:i,kk:), diag_effc=diag_effc(i:i,kk:), diag_effi=diag_effi(i:i,kk:), &
-              diag_vmi=diag_vmi(i:i,kk:), diag_di=diag_di(i:i,kk:), diag_rhoi=diag_rhopo(i:i,kk:), &
-              n_diag_2d=n_diag_2d, diag_2d=diag_2d(i:i,:), &
-              n_diag_3d=n_diag_3d, diag_3d=diag_3d(i:i,kk:,:), &
+        kts = 1; kte = nzm-kk+1 ! vertical extent of arrays within p3_main
+        call p3_main( qc=tmpqc(1,kk:), nc=tmpnc(1,kk:), qr=tmpqr(1,kk:), &
+              nr=tmpnr(1,kk:), th_old=tmpth_old(1,kk:), th=tmpth(1,kk:), &
+              qv_old=tmpqv_old(1,kk:), qv=tmpqv(1,kk:), &
+              dt=dtn, qitot=tmpqit(1,kk:,:), qirim=tmpqir(1,kk:,:), nitot=tmpnit(1,kk:,:), &
+              birim=tmpbir(1,kk:,:), ssat=ssat(1,kk:), uzpl=tmpw(1,kk:), &
+              pres=tmppres(1,kk:), dzq=tmpdz(1,kk:), it=itstep, &
+              prt_liq=pcprt_liq(1), prt_sol=pcprt_sol(1), &
+              its=1, ite=1, kts=kts, kte=kte, nCat=nCat,            &
+              diag_ze=diag_zdbz(1,kk:), diag_effc=diag_effc(1,kk:), &
+              diag_qice_clice=diag_qice_clice(1,kk:), diag_Dge_clice=diag_Dge_clice(1,kk:), &
+              diag_qice_snow=diag_qice_snow(1,kk:), diag_Dge_snow=diag_Dge_snow(1,kk:), &
+              diag_qice_graup=diag_qice_graup(1,kk:), diag_Dge_graup=diag_Dge_graup(1,kk:), &
+              diag_effi=diag_effi(1,kk:,:), diag_vmi=diag_vmi(1,kk:,:), &
+              diag_di=diag_di(1,kk:,:), diag_rhoi=diag_rhopo(1,kk:,:), &
+              n_diag_2d=n_diag_2d, diag_2d=diag_2d(1,:), &
+              n_diag_3d=n_diag_3d, diag_3d=diag_3d(1,kk:,:), &
               log_predictNc=log_predictNc, typeDiags_ON=typeDiags_ON, model=trim(model), &
               clbfact_dep=clbfact_dep, clbfact_sub=clbfact_sub, debug_on=debug_on, &
               scpf_on=scpf_on, scpf_pfrac=scpf_pfrac, scpf_resfact=scpf_resfact, &
-              SCF_out=SCF_out(i:i,kk:), &
-              prt_drzl=prt_drzl(i:i), prt_rain=prt_rain(i:i), &
-              prt_crys=prt_crys(i:i), prt_snow=prt_snow(i:i), &
-              prt_grpl=prt_grpl(i:i), prt_pell=prt_pell(i:i), &
-              prt_hail=prt_hail(i:i), prt_sndp=prt_sndp(i:i), &
-              qi_type=qi_type(i:i,kk:,:), rho=tmprho(i:i,kk:), &
-              pgam_out=tmp_cl_pgam(i:i,kk:), lamc_out=tmp_cl_lambda(i:i,kk:), &
-              mtend=tmp_mtend(i:i,kk:,:), stend=tmp_stend(i:i,kk:,:), &
-              micro_proc_rates=tmp_micro_proc_rates(i:i,kk:,:), &
+              SCF_out=SCF_out(1,kk:), &
+              prt_drzl=prt_drzl(1), prt_rain=prt_rain(1), &
+              prt_crys=prt_crys(1), prt_snow=prt_snow(1), &
+              prt_grpl=prt_grpl(1), prt_pell=prt_pell(1), &
+              prt_hail=prt_hail(1), prt_sndp=prt_sndp(1), &
+              qi_type=qi_type(1,kk:,:), &
+              rho=tmprho(1,kk:), &
+              pgam_out=tmp_cl_pgam(1,kk:), lamc_out=tmp_cl_lambda(1,kk:), &
+              mtend=tmp_mtend(1,kk:,:), stend=tmp_stend(1,kk:,:), &
+              micro_proc_rates=tmp_micro_proc_rates(1,kk:,:), &
               do_accumulate_micro_proc_rates=do_accumulate_micro_proc_rates) !BG added
-      end do ! i
+!bloss(2024-12: iloop)(2024-12)      end do ! i
 
 
     ! update microphysical quantities in this grid column
-!bloss/duplicates micro_field(:,:,:,iqcl)
-!bloss     cloudliq(1:nx,j,1:nzm) = tmpqc(1:nx,1:nzm)
-     micro_field(1:nx,j,1:nzm,iqcl) = tmpqc(1:nx,1:nzm)
-     micro_field(1:nx, j, 1:nzm, incl) = tmpnc(1:nx, 1:nzm)
-     micro_field(1:nx, j, 1:nzm, iqr) = tmpqr(1:nx, 1:nzm)
-     micro_field(1:nx, j, 1:nzm, inr) = tmpnr(1:nx, 1:nzm)
-     micro_field(1:nx, j, 1:nzm, iqv_old) =tmpqv_old(1:nx,  1:nzm)  !water vapor
+    ! Note that only tmp*(1,kk:nzm) has been affected by microphysics.
+     micro_field(i,j,1:nzm,iqcl) = tmpqc(1,1:nzm)
+     micro_field(i, j, 1:nzm, incl) = tmpnc(1, 1:nzm)
+     micro_field(i, j, 1:nzm, iqr) = tmpqr(1, 1:nzm)
+     micro_field(i, j, 1:nzm, inr) = tmpnr(1, 1:nzm)
+     micro_field(i, j, 1:nzm, iqv_old) =tmpqv_old(1,  1:nzm)  !water vapor
      
      ! iqv holds both water vapor and cloud liquid water
-     micro_field(1:nx, j, 1:nzm, iqv) = tmpqv(1:nx, 1:nzm) + tmpqc(1:nx,1:nzm)  ! water vapor + liquid cloud water
+     micro_field(i, j, 1:nzm, iqv) = tmpqv(1, 1:nzm) + tmpqc(1,1:nzm)  ! water vapor + liquid cloud water
 
 
-     micro_field(1:nx, j, 1:nzm, iqit) = tmpqit(1:nx, 1:nzm, 1)  ! total ice mass mixing ratio
-     micro_field(1:nx, j, 1:nzm, iqir) = tmpqir(1:nx, 1:nzm, 1)  ! rime ice mass mixing ratio
-     micro_field(1:nx, j, 1:nzm, inci) = tmpnit(1:nx, 1:nzm, 1)  ! total ice number mixing ratio
-     micro_field(1:nx, j, 1:nzm, iqib) = tmpbir(1:nx, 1:nzm, 1)  ! rime ice volumne mixing ratio
+     do iice = 1,nCat
+        micro_field(i, j, 1:nzm, iqit(iice)) = tmpqit(1, 1:nzm, iice)  ! total ice mass mixing ratio
+        micro_field(i, j, 1:nzm, iqir(iice)) = tmpqir(1, 1:nzm, iice)  ! rime ice mass mixing ratio
+        micro_field(i, j, 1:nzm, inci(iice)) = tmpnit(1, 1:nzm, iice)  ! total ice number mixing ratio
+        micro_field(i, j, 1:nzm, iqib(iice)) = tmpbir(1, 1:nzm, iice)  ! rime ice volumne mixing ratio
+        ! ice_radiative_size(i,j,1:nzm,iice) = diag_effi(1,1:nzm,iice)*1.e6 ! convert from m to micrometer
+     end do
+     
+     reffi(i,j,1:nzm) = diag_effi(1,1:nzm,1)*1.e6 !from meter to micor meter
+     reffc(i,j,1:nzm) = diag_effc(1,1:nzm)*1.e6 !from meter to micro meter
 
-     reffi(1:nx,j,1:nzm) = diag_effi(1:nx,1:nzm)*1.e6 !from meter to micor meter
-     reffc(1:nx,j,1:nzm) = diag_effc(1:nx,1:nzm)*1.e6 !from meter to micro meter
+     if(do_output_3d_micro_process_rates) then
+        micro_proc_rates(i,j,1:nzm,1:nmicro_proc) = tmp_micro_proc_rates(1,1:nzm,1:nmicro_proc) !BG we are in a j loop!
+     end if
 
-     micro_proc_rates(1:nx,j,1:nzm,1:nmicro_proc) = tmp_micro_proc_rates(1:nx,1:nzm,1:nmicro_proc) !BG we are in a j loop!
+     if(dostatis.AND.do_accumulate_micro_proc_rates) then
+        micro_proc_rates_stat(1:nzm,1:nmicro_proc) = micro_proc_rates_stat(1:nzm,1:nmicro_proc) &
+             + tmp_micro_proc_rates(1,1:nzm,1:nmicro_proc)
+     end if
+
+     if(doSplitIceOptics) then
+        select case (iSplitIceOption)
+        case(1)
+           ! ice properties for radiation -- include only cloud ice
+           do k = 1,nzm
+              CloudIceMassMixingRatio(i,j,k) = diag_qice_clice(1,k)
+              reffi(i,j,k) = 1.e6*diag_Dge_clice(1,k)
+           end do
+        case(2)
+           ! ice properties for radiation -- include "snow" and cloud ice
+           do k = 1,nzm
+              CloudIceMassMixingRatio(i,j,k) = diag_qice_clice(1,k) + diag_qice_snow(1,k) 
+              if(CloudIceMassMixingRatio(i,j,k).gt.0.) then
+                 reffi(i,j,k) = 1.e6*CloudIceMassMixingRatio(i,j,k) &
+                      /MAX(EPSILON(1.), diag_qice_clice(1,k)/diag_Dge_clice(1,k) &
+                      + diag_qice_snow(1,k)/diag_Dge_snow(1,k) ) ! units m --> um
+              end if
+           end do
+        case(3)
+           ! ice properties for radiation -- include everything
+           do k = 1,nzm
+              CloudIceMassMixingRatio(i,j,k) = diag_qice_clice(1,k) + diag_qice_snow(1,k) + diag_qice_graup(1,k) 
+              if(CloudIceMassMixingRatio(i,j,k).gt.0.) then
+                 reffi(i,j,k) = 1.e6*CloudIceMassMixingRatio(i,j,k) &
+                      /MAX(EPSILON(1.), diag_qice_clice(1,k)/diag_Dge_clice(1,k) &
+                      + diag_qice_snow(1,k)/diag_Dge_snow(1,k) &
+                      + diag_qice_graup(1,k)/diag_Dge_graup(1,k) ) ! units m --> um
+              end if
+           end do
+        end select
+     end if
+
+     if(doallice_radiatively_active) then
+        ! ice properties for radiation
+        do k = 1,nzm
+           CloudIceMassMixingRatio(i,j,k) = SUM(tmpqit(1,k,1:nCat))
+        end do
+     end if
 
      ! diagnose the physical ice categories for SAM and for output (Marat):
-
-     qci(1:nx,j,1:nzm) = qi_type(1:nx,1:nzm,1) 
-     qpi(1:nx,j,1:nzm) = qi_type(1:nx,1:nzm,2)+qi_type(1:nx,1:nzm,3)+qi_type(1:nx,1:nzm,4)+ &
-                         qi_type(1:nx,1:nzm,5)+qi_type(1:nx,1:nzm,6) 
-     qpg(1:nx,j,1:nzm) = qi_type(1:nx,1:nzm,4)+qi_type(1:nx,1:nzm,5)+qi_type(1:nx,1:nzm,6)
-     qhail(1:nx,j,1:nzm) = qi_type(1:nx,1:nzm,5)
-     qpel(1:nx,j,1:nzm) = qi_type(1:nx,1:nzm,6)
-
+     
+     qci(i,j,1:nzm) = qi_type(1,1:nzm,1) 
+     qpi(i,j,1:nzm) = qi_type(1,1:nzm,2)+qi_type(1,1:nzm,3)+qi_type(1,1:nzm,4)+ &
+          qi_type(1,1:nzm,5)+qi_type(1,1:nzm,6) 
+     qpg(i,j,1:nzm) = qi_type(1,1:nzm,4)+qi_type(1,1:nzm,5)+qi_type(1,1:nzm,6)
+     qhail(i,j,1:nzm) = qi_type(1,1:nzm,5)
+     qpel(i,j,1:nzm) = qi_type(1,1:nzm,6)
+        
      !bloss: If using RRTMG, use option to convert effective radius to generalized effective size
      ! Here is the code from create_p3_LookupTable_1.f90
      !bloss ! hm 4/9/09, calculate effective size following Fu (1996)
      !bloss !            eff(i_Qnorm,i_Fr) = sum1/(1.1547*916.7*sum2) <-- This is what we want
      !bloss ! hm, calculate for eff rad for twp ice
      !bloss              eff(i_Qnorm,i_Fr) = 3.*sum1/(4.*sum2*916.7) <-- This is diag_effi and now reffi
-     if(reff_ice_holds_Dge) then
+     if(reff_ice_holds_Dge.AND.(.NOT.doSplitIceOptics)) then
        !write(*,*) 'max(reffi) before = ', MAXVAL(reffi(:,:,:))
+       reffi(i,j,1:nzm) = reffi(i,j,1:nzm)*1.5396  ! correct based on Qiang Fu (1996)
        !bloss  reffi(1:nx,j,1:nzm) = reffi(1:nx,j,1:nzm)*4./3./1.1547  ! Bug discovered in Dec 2024
-       !reffi(1:nx,j,1:nzm) = reffi(1:nx,j,1:nzm)*4./3./1.1547
-       reffi(1:nx,j,1:nzm) = reffi(1:nx,j,1:nzm)*1.5396  ! correct based on Qiang Fu (1996)
        !write(*,*) 'max(reffi) after  = ', MAXVAL(reffi(:,:,:))
      end if
 
-
+     do k = 1,nzm
+        reffi(i,j,k) = MAX(5., MIN(5.e4, reffi(i,j,k) ) ) ! smallest reffi == 5 microns, largest 5 cm
+        reffs(i,j,k) = MAX(5., MIN(5.e4, reffs(i,j,k) ) ) ! smallest reffs == 5 microns, largest 5 cm
+     end do
+     
 !bloss: We are not using the CAM cloud optics with P3 right now, so we are ignoring these variables.
 !bloss     CloudLiquidMassMixingRatio(1:nx,j,1:nzm) = tmpqc(1:nx, 1:nzm)
 !bloss     CloudLiquidGammaExponent(1:nx,j,1:nzm) = tmp_cl_pgam(1:nx, 1:nzm)
 !bloss     CloudLiquidLambda(1:nx,j,1:nzm) = tmp_cl_lambda(1:nx,1:nzm)
 
      !update surface precipitation
-     precinst(1:nx, j) = precinst(1:nx,j) + pcprt_liq(1:nx)*1000.0 &
-                                +  pcprt_sol(1:nx)*1000.0 
-     prectot = prectot + wgty(j)*sum(pcprt_liq(1:nx)+pcprt_sol(1:nx))*1000.0*dtn !m/s-->mm/s->mm
+     precinst(i, j) = precinst(i,j) + pcprt_liq(1)*1000.0 &
+                                +  pcprt_sol(1)*1000.0 
+     prectot = prectot + wgty(j)*(pcprt_liq(1)+pcprt_sol(1))*1000.0*dtn !m/s-->mm/s->mm
      if(dostatis) then
-      precsfc(1:nx, j) = precsfc(1:nx,j) + pcprt_liq(1:nx)*1000.0*dtn & !m/s-->mm/s->mm
-                                +  pcprt_sol(1:nx)*1000.0*dtn !m/s-->mm/s->mm
-      precsfcsnow(1:nx, j) = precsfcsnow(1:nx,j) + pcprt_sol(1:nx)*1000.0*dtn !m/s-->mm/s->mm
+      precsfc(i, j) = precsfc(i,j) + pcprt_liq(1)*1000.0*dtn & !m/s-->mm/s->mm
+                                +  pcprt_sol(1)*1000.0*dtn !m/s-->mm/s->mm
+      precsfcsnow(i, j) = precsfcsnow(i,j) + pcprt_sol(1)*1000.0*dtn !m/s-->mm/s->mm
      end if
-     prec_xy(1:nx, j) = prec_xy(1:nx,j) + pcprt_liq(1:nx)*1000.0*dtn & !m/s-->mm/s->mm
-                                +  pcprt_sol(1:nx)*1000.0*dtn !m/s-->mm/s->mm
-     preca_xy(1:nx, j) = preca_xy(1:nx,j) + pcprt_liq(1:nx)*1000.0*dtn & !m/s-->mm/s->mm/dz
-                                +  pcprt_sol(1:nx)*1000.0*dtn !m/s-->mm/s->mm
+     prec_xy(i, j) = prec_xy(i,j) + pcprt_liq(1)*1000.0*dtn & !m/s-->mm/s->mm
+                                +  pcprt_sol(1)*1000.0*dtn !m/s-->mm/s->mm
+     preca_xy(i, j) = preca_xy(i,j) + pcprt_liq(1)*1000.0*dtn & !m/s-->mm/s->mm/dz
+                                +  pcprt_sol(1)*1000.0*dtn !m/s-->mm/s->mm
 
      do k = 1,nzm
-       do i = 1, nx
+!bloss(2024-12: iloop)       do i = 1, nx
          !=====================================================
          ! update liquid-ice static energy due to precipitation
-         t(i,j,k) = t(i,j,k) &
-              - dtn*fac_cond*(tmp_stend(i,k,iqv) + tmp_stend(i,k,iqr)) & !bloss(stend)
-              - dtn*fac_sub*(tmp_stend(i,k,iqit)) !bloss(stend)
+         t(i,j,k) = t(i,j,k) & 
+             - dtn*fac_cond*(tmp_stend(1,k,iqv) + tmp_stend(1,k,iqr)) !bloss(stend)
+         do iice = 1,nCat
+            t(i,j,k) = t(i,j,k) & 
+                 - dtn*fac_sub*tmp_stend(1,k,iqit(iice)) !bloss(stend)
+         end do
          !=====================================================
 
          micro_field(i,j,k,itabs_old) =  t(i,j,k) &
-              -gamaz(k) + fac_cond * (tmpqc(i,k)+tmpqr(i,k)) &
-              + fac_sub *(tmpqit(i,k, 1) )
+              -gamaz(k) + fac_cond * (tmpqc(1,k)+tmpqr(1,k))
+         do iice = 1,nCat
+            micro_field(i,j,k,itabs_old) =  &
+                 micro_field(i,j,k,itabs_old) + fac_sub*tmpqit(1,k,iice)
+         end do
 
-         stend(k,:) = stend(k,:) + tmp_stend(i,k,:) !bloss(stend)
-         mtend(k,:) = mtend(k,:) + tmp_mtend(i,k,:) !bloss(mtend)
-       end do !i=1,nx
+         stend(k,:) = stend(k,:) + wgty(j)*tmp_stend(1,k,:) !bloss(stend)
+         mtend(k,:) = mtend(k,:) + wgty(j)*tmp_mtend(1,k,:) !bloss(mtend)
+!bloss(2024-12: iloop)       end do !i=1,nx
      end do !k=1,nzm
 
   !   do i = 1, nx
@@ -886,45 +1048,47 @@ end if
 
        !bloss: gather these for the statistics HLLAT and QPFALL
        do k = 1,nzm
-         do i = 1,nx
            tlat(k) = tlat(k) &
-                - dtn*fac_cond*( tmp_stend(i,k,iqv) + tmp_stend(i,k,iqr) ) &
-                - dtn*fac_sub*tmp_stend(i,k,iqit)
-           qpfall(k) = qpfall(k) + dtn*tmp_stend(i,k,iqv) &
-                + dtn*tmp_stend(i,k,iqr) + dtn*tmp_stend(i,k,iqit)
-         end do
+                - wgty(j)*dtn*fac_cond*( tmp_stend(1,k,iqv) + tmp_stend(1,k,iqr) )
+           qpfall(k) = qpfall(k) + wgty(j)*dtn*tmp_stend(1,k,iqv) &
+                + wgty(j)*dtn*tmp_stend(1,k,iqr)
+           do iice = 1,nCat
+              tlat(k) = tlat(k) - wgty(j)*dtn*fac_sub*tmp_stend(1,k,iqit(iice))
+              qpfall(k) = qpfall(k) + wgty(j)*dtn*tmp_stend(1,k,iqit(iice))
+           end do
        end do
 
        !BG start here tau and radius
        ! approximate optical depth = 1.5e-3*lwp/effrad !bloss(2018-07): Should be 3/2, not 1.8
        !  integrated up to level at which output
-       do i=1,nx
          !bloss: move i to outer loop, so that we are accumulating optical depth in each column.
          !   move initialization of trtau to top of micro_proc subroutine so that it will be
          !   properly accumulated in 3D simulations.
          tmpc = 0.
          tmpi = 0.
          do k = 1,nzm    !BG diag_effc/effi is in meters!
-          tmpc = tmpc + 1.5e-3*rho(k)*dz*adz(k)*tmpqc(i,k)/(1.e-20+ diag_effc(i,k))!effc1d(k))
+          tmpc = tmpc + 1.5e-3*rho(k)*dz*adz(k)*tmpqc(1,k)/(1.e-20+ diag_effc(1,k))!effc1d(k))
           !no reff rain passed from p3
           !tmpr = tmpr + 1.5e-3*rho(k)*dz*adz(k)*tmpqr(i,k)/(1.e-20+ 1.e-6*diag_effr(i,k ))!effr1d(k))
           !bloss/qt: put cloud liquid optical depth in trtau(:,iqv)
-          qxoeffr(k,iqcl) = qxoeffr(k,iqcl) + tmpqc(i,k)/(1.e-20+ diag_effc(i,k))
-          trtau(k,iqcl) = trtau(k,iqcl) + tmpc
+          qxoeffr(k,iqcl) = qxoeffr(k,iqcl) + wgty(j)*tmpqc(1,k)/(1.e-20+ diag_effc(1,k))
+          trtau(k,iqcl) = trtau(k,iqcl) + wgty(j)*tmpc
           !bg if(doprecip) trtau(k,iqr) = trtau(k,iqr) + tmpr
+         end do
+          
+         do iice = 1,nCat
+            do k = 1,nzm
+               !bloss: Consider lowering threshold mass mixing ratio to 1e-8 to capture thin cirrus
+               if((tmpqit(1,k,iice).gt.1.e-6).AND.(diag_effi(1,k,iice).gt.1.e-6)) then
+                  tmpi = tmpi + 1.5e-3*rho(k)*dz*adz(k)*tmpqit(1,k,iice)/(1.e-20+ diag_effi(1,k,iice))
+                  qxoeffr(k,iqit(iice)) = qxoeffr(k,iqit(iice)) + wgty(j)*tmpqit(1,k,iice)/(1.e-20+ diag_effi(1,k,iice))
+                  trtau(k,iqit(iice)) = trtau(k,iqit(iice)) + wgty(j)*tmpi
+               end if
+            end do ! do k = 1,nzm
+         end do! do iice = 1,nCat
+      end if !dostatis
 
-          !if(doicemicro) then
-             if((tmpqit(i,k,1).gt.1.e-6).AND.(diag_effi(i,k).gt.1.e-6)) then
-               tmpi = tmpi + 1.5e-3*rho(k)*dz*adz(k)*tmpqit(i,k,1)/(1.e-20+ diag_effi(i,k))
-               qxoeffr(k,iqit) = qxoeffr(k,iqit) + tmpqit(i,k,1)/(1.e-20+ diag_effi(i,k))
-             end if
-             trtau(k,iqit) = trtau(k,iqit) + tmpi
-          !end if
-           end do!k
-         end do!i
-       !BG end
-     end if !dostatis
-
+     end do ! i =1,nx
    end do ! j =1,ny
 
    ! back sedimentation flux out from sedimentation tendencies
@@ -939,7 +1103,11 @@ end if
      end if
    end do
    precflux(1:nzm) = precflux(1:nzm) &
-        - dtn/dz*( mksed(:,iqv) + mksed(:,iqr) + mksed(:,iqit) )
+        - dtn/dz*( mksed(:,iqv) + mksed(:,iqr) )
+   do iice = 1,nCat
+      precflux(1:nzm) = precflux(1:nzm) &
+           - dtn/dz*mksed(:,iqit(iice))
+   end do
 
    if(doprecip) total_water_prec = total_water_prec - total_water()
 
@@ -948,7 +1116,7 @@ end if
    call t_stopf ('micro_proc')
 
 
-end subroutine micro_proc
+ end subroutine micro_proc
 
 !----------------------------------------------------------------------
 !!! Diagnose arrays nessesary for dynamical core and radiation:
@@ -973,39 +1141,35 @@ subroutine micro_diagnose()
      end do
     end do
    end do
-   if(doallice_radiatively_active) then
-     where(qcl(1:nx,1:ny,1:nzm)+qci(1:nx,1:ny,1:nzm)+qpi(1:nx,1:ny,1:nzm).gt.0)
+   if(doallice_radiatively_active.OR.doSplitIceOptics) then
+      where( (qcl(1:nx,1:ny,1:nzm) &
+           + CloudIceMassMixingRatio(1:nx,1:ny,1:nzm)).gt.0. ) 
       cld(1:nx,1:ny,1:nzm) = 1.
      elsewhere
       cld(1:nx,1:ny,1:nzm) = 0.
      end where
    else
-    if(doeiscld) then
-     do k=1,nzm
-       do j=1,ny
-        cld_min = min(1.,max(0.15,500./(dx*mu(j))))
-        do i=1,nx
-           if(qcl(i,j,k)+qci(i,j,k).gt.0.) then
-             if(k.lt.k700) then
-              omc = max(0.,min(1.,(eis(i,j)-1.)*0.2))
-              cld(i,j,k) = (1.-omc)*cld_min + omc
-             else
-              cld(i,j,k) = 1.
-             end if
-           else
-             cld(i,j,k) = 0.
-           end if
-        end do
-       end do
-     end do
-    else
      where(qcl(1:nx,1:ny,1:nzm)+qci(1:nx,1:ny,1:nzm).gt.0)
       cld(1:nx,1:ny,1:nzm) = 1.
      elsewhere
       cld(1:nx,1:ny,1:nzm) = 0.
      end where
-    end if ! doeiscld
    end if
+
+   if(doeiscld) then
+      do k=1,k700
+       do j=1,ny
+        cld_min = min(1.,max(0.15,500./(dx*mu(j))))
+        do i=1,nx
+           if(cld(i,j,k).gt.0.5) then
+              omc = max(0.,min(1.,(eis(i,j)-1.)*0.2))
+              cld(i,j,k) = (1.-omc)*cld_min + omc
+           end if
+        end do
+       end do
+      end do
+   end if ! doeiscld
+
 end subroutine micro_diagnose
 
 !----------------------------------------------------------------------
@@ -1173,7 +1337,7 @@ subroutine micro_hbuf_init(namelist,deflist,unitlist,status,average_type,count,t
         call add_to_namelist(count,trcount,name,longname,units,0)
       end if
 
-      if ((n.eq.iqcl).OR.(n.eq.iqit)) then
+      if ( (n.eq.iqcl).OR.(MINVAL(ABS(n-iqit(:))).eq.0) ) then
         ! add approximate optical depth of hydrometeor fields
         name = 'TAU'//trim(mkname(n))
         longname = 'Approx optical depth of '//trim(mklongname(n))
@@ -1191,6 +1355,18 @@ subroutine micro_hbuf_init(namelist,deflist,unitlist,status,average_type,count,t
 
     end if
   end do !n=1, nmicro_fields
+
+  ! add field which can be used to recover liquid-water-mass-weighted Nc
+  name = 'NCQC'
+  longname = 'Mean product of mass and number mixing ratios of cloud liquid'
+  units = 'g/kg*1/kg'
+  call add_to_namelist(count,trcount,name,longname,units,0)
+
+  ! add field which can be used to recover ice-water-weighted Ni
+  name = 'NIQI'
+  longname = 'Mean product of mass and number mixing ratios of ice'
+  units = 'g/kg*1/kg'
+  call add_to_namelist(count,trcount,name,longname,units,0)
 
   ! output conditional averages of each advected microphysical variable
   do ncond = 1,ncondavg
@@ -1232,7 +1408,7 @@ subroutine micro_statistics()
 
   real tmp(2), factor_xy
   real qcz(nzm), qiz(nzm), qrz(nzm), qsz(nzm), qgz(nzm), omg
-  integer i,j,k,m,n, ncond
+  integer i,j,k,m,n, ncond, iice
 
 
   factor_xy = 1./float(nx*ny)
@@ -1280,7 +1456,7 @@ subroutine micro_statistics()
       end if
 
       !BG added
-      if (n .eq. (iqit .or. iqcl )) then
+      if ((n .eq. iqcl) .OR. (MINVAL(ABS(n-iqit(:))).eq.0) ) then
         ! approx optical depth
         call hbuf_put('TAU'//trim(mkname(n)),trtau(1,n),factor_xy)
         !multiply through by 1e3/1e6 (conversion of qi from kg/kg to g/kg in numerator
@@ -1309,6 +1485,24 @@ subroutine micro_statistics()
   end do
   call hbuf_put('QTFLUX',tr0,factor_xy)
 
+  !bloss: Add output for QC*NC, useful for computing cloud-liquid-mass-weighted NC
+  tr0(:) = 0.
+  do k = 1,nzm
+     tr0(k) = tr0(k) + SUM( micro_field(1:nx,1:ny,k,incl) &
+          *micro_field(1:nx,1:ny,k,iqcl) )
+  end do
+  call hbuf_put('NCQC',tr0,factor_xy*mkoutputscale(incl)*mkoutputscale(iqcl))
+
+  !bloss: Add output for QI*NI, useful for computing ice-mass-weighted NI
+  tr0(:) = 0.
+  do iice = 1,nCat
+     do k = 1,nzm
+        tr0(k) = tr0(k) + SUM( micro_field(1:nx,1:ny,k,inci(iice)) &
+             *micro_field(1:nx,1:ny,k,iqit(iice)) )
+     end do
+  end do
+  call hbuf_put('NIQI',tr0,factor_xy*mkoutputscale(inci(1))*mkoutputscale(iqit(1)))
+
 !!$  ! add separate output for cloud liquid water
 !!$  !           and approx cloud liquid optical depth.
 !!$  do k = 1,nzm
@@ -1321,7 +1515,7 @@ subroutine micro_statistics()
     do n = 1,nmicro_proc
       do k=1,nzm
         ! that's how was before tr0(1:nzm) = micro_proc_rates(1:nzm,n)*86400.*factor_xy
-        tr0(k) = SUM(micro_proc_rates(1:nx,1:ny,k,n))*86400*factor_xy !units: per day, field averages
+        tr0(k) = micro_proc_rates_stat(k,n)*86400*factor_xy !units: per day, field averages
       end do
       call hbuf_put(TRIM(micro_process_rate_names(n)),tr0,1.)
     end do

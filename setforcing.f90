@@ -6,6 +6,7 @@ implicit none
 	
 integer i,n,status
 real tmp, tmpu, tmpv
+logical extended_data
 
 if(masterproc) print*,'Initializeing forcing data...'
 
@@ -212,11 +213,28 @@ if(dosfcforcing) then
     endif
     rewind(77)
     read(77,*)
+! determine if there are more data in line than in classic SAM sfc file:
+    extended_data = .false.
+    read(77,err=78,end=78,fmt=*) tmp,tmp,tmp,tmp,tmp,tmp,tmp,tmp
+    extended_data = .true.
+ 78 continue
+    rewind(77)
+    read(77,*)
     if(masterproc)print*,'surface forcing data: nsfc=',nsfc
     allocate(daysfc(nsfc),sstsfc(nsfc),shsfc(nsfc),lhsfc(nsfc),tausfc(nsfc))
-    do n=1,nsfc
-      read(77,*) daysfc(n),sstsfc(n),shsfc(n),lhsfc(n),tausfc(n)
-    end do
+    allocate(t2msfc(nsfc),td2msfc(nsfc),wind10msfc(nsfc))
+    if(extended_data) then
+     do n=1,nsfc
+       read(77,*) daysfc(n),sstsfc(n),shsfc(n),lhsfc(n),tausfc(n),t2msfc(n),td2msfc(n),wind10msfc(n)
+     end do
+    else
+     do n=1,nsfc
+       read(77,*) daysfc(n),sstsfc(n),shsfc(n),lhsfc(n),tausfc(n)
+     end do
+     t2msfc = 0. 
+     td2msfc = 0. 
+     wind10msfc = 0. 
+    end if
     close(77)
     if(masterproc)print*,'Surface Forcing interval (days):',daysfc(1),daysfc(nsfc)
 else

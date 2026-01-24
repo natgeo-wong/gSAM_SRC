@@ -28,6 +28,14 @@ module tracers
  real tr_xy(nx,ny,0:ntracers) ! tracer mass path
  real tr_ac_xy(nx,ny,0:ntracers) ! accumulated tracers on the surface
  real tr_acs_xy(nx,ny,0:ntracers) ! integrated tracers' concentr.  right near the surface
+ 
+ logical:: initialized_list = .false. ! flag to read source file
+ integer, parameter :: nlist_max = 100 ! maximum allocated list size
+ integer nlist           ! actual number of lines in the list
+ real lons(nlist_max), lats(nlist_max) ! lon and lat of sources
+ real power(nlist_max) ! power of the sources
+ integer i_list(nlist_max), j_list(nlist_max) ! local i,j indexes
+ real p_list(nlist_max)  ! emission rate (arbitrary units)
 
  character *4 tracername(0:ntracers)
  character *10 tracerunits(0:ntracers)
@@ -118,9 +126,49 @@ CONTAINS
  use terrain, only: k_terra, terra
  use vars, only: rho
  integer i,j,it,jt,k,kkk,m
+ character(40) ctmp
 
  call task_rank_to_index(rank,it,jt)
  select case (tracer_source_type)
+
+  case(100)
+
+! read sources from the file
+  if(.not.initialized_list) then
+    open(55,file='./CASES/'//trim(case)//'/nyc_power_plants_100mi.dat', status='old',form='formatted')
+    read(55,*) 
+    m=0
+    do i=1,nlist_max
+     read(55,*,end=333) ctmp,lats(i),lons(i),power(i)
+     if(lons(i).lt.0.) lons(i) = lons(i)+360.
+     m=i
+    end do
+    333 continue
+    nlist = 0
+    do k = 1,m
+      do j=1,ny
+        do i=1,nx
+          if(lats(k).ge.latv_gl(j+jt).and.lats(k).le.latv_gl(j+jt+1).and. &
+             lons(k).ge.lonu_gl(i+it).and.lons(k).le.lonu_gl(i+it+1)) then
+               nlist = nlist+1
+               i_list(nlist) = i 
+               j_list(nlist) = j 
+               p_list(nlist) = power(k) 
+          end if
+        end do
+      end do 
+    end do
+    if(nlist.gt.0) then
+     print*,'rank=',rank,'  nlist =',nlist
+    end if
+    initialized_list = .true.
+  end if
+  m = 1
+  do k=1,nlist
+    kkk = k_terra(i_list(k),j_list(k))+1
+    tracer(i_list(k),j_list(k),kkk,m) = max(0.,tracer(i_list(k),j_list(k),kkk,m) +  p_list(k)*dtn)
+  end do
+
   case(1)
  ! LI Northprt power plant for 486x486 600m grid
    if(nx_gl.ne.486.and.ny_gl.ne.486) then

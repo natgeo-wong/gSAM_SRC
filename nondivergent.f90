@@ -1,4 +1,4 @@
-! make input 3D velocity field non-divergent
+! make input 3D velocity field non-divergent (globally, not locally!)
 ! MK Dec 2022
 
 subroutine nondivergent(u, v, w)

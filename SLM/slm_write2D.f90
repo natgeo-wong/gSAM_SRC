@@ -37,7 +37,7 @@ logical flag
 
 dopnetcdf = save2DLnetcdf
 
-nfields = (41+(nsoil*2))
+nfields = (42+(nsoil*2))
 if(dosoiltnudging) nfields = nfields + nsoil
 if(dosoilwnudging) nfields = nfields + nsoil
 if(dooutthermal) nfields = nfields + 2*nsoil
@@ -449,6 +449,21 @@ k = 0
   call compress2D(tmp,nx,ny,name,long_name,units, &
                                save2DLbin,dompi,rank,nsubdomains)
 
+!========================
+! soil surface wetness
+!========================
+   nfields1=nfields1+1
+   do j=1,ny
+     do i=1,nx
+       tmp(i,j)=real(s_fh(i,j)*coef_dble,4)
+     end do
+   end do
+  name='FH'
+  long_name='soil surface wetness (0-1)'
+  units=' '
+  call compress2D(tmp,nx,ny,name,long_name,units, &
+                               save2DLbin,dompi,rank,nsubdomains)
+
 !====================================================================
 ! Snow Cover
 !====================================================================
@@ -670,7 +685,7 @@ k = 0
   call compress2D(tmp,nx,ny,name,long_name,units, &
                                save2DLbin,dompi,rank,nsubdomains)
 !========================
-! puddle water storage 
+! puddle water / flood  
 !========================
    nfields1=nfields1+1
    do j=1,ny
@@ -680,7 +695,7 @@ k = 0
    end do
   name='MWS'
   long_name='puddle water storage'
-  units='kg/m2'
+  units='mm'
   call compress2D(tmp,nx,ny,name,long_name,units, &
                                save2DLbin,dompi,rank,nsubdomains)
 

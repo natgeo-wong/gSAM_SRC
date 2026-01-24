@@ -10,7 +10,7 @@ use params
 
 implicit none
 
-real pratio, coef1, coef2,estw,esti,rrr1,rrr2
+real pratio, coef1, coef2,estw,esti,rrr1,rrr2,nzeror1
 integer i,j,k 
 real, external :: esatw,esati
 
@@ -48,9 +48,9 @@ if(nint(gam3).ne.2) then
 end if
 
 do k=1,nzm
-	
+
 ! pratio = (1000. / pres(k)) ** 0.4
-  pratio = sqrt(1.29 / rho(k))	
+  pratio = sqrt(1.29 / rho(k))
 
 ! accretion by snow:
 
@@ -74,8 +74,13 @@ do k=1,nzm
   do j=1,ny
    do i=1,nx
 
+! adjust intersept parameter of rain - MK 2025
+  
+    nzeror1 = nzeror * nzeror_factor(i,j,k)
+
     rrr1=393./(tabs(i,j,k)+120.)*(tabs(i,j,k)/273.)**1.5
-    rrr2=(tabs(i,j,k)/273.)**1.94*(1000./pres(k))
+    rrr2=(tabs(i,j,k)/273.)**1.94*(1000./pp(i,j,k))
+!!    rrr2=(tabs(i,j,k)/273.)**1.94*(1000./pres(k))
 
     estw = 100.*esatw(tabs(i,j,k))
     esti = 100.*esati(tabs(i,j,k))
@@ -103,11 +108,11 @@ do k=1,nzm
 
     coef1  =(lcond/(tabs(i,j,k)*rv)-1.)*lcond/(therco*rrr1*tabs(i,j,k))
     coef2  = rv*tabs(i,j,k)/(diffelq * rrr2 * estw)
-    evapr1(i,j,k)  =  0.78 * 2. * pi * nzeror / &
-        sqrt(pi * rhor * nzeror*rho(k)) / (coef1+coef2)  
-    evapr2(i,j,k)  =  0.31 * 2. * pi  * nzeror * gamr2 * &
-		0.89 * sqrt(a_rain/(muelq*rrr1))/ &
-        (pi * rhor * nzeror)**((5+b_rain)/8.) / (coef1+coef2) & 
+    evapr1(i,j,k)  =  0.78 * 2. * pi * nzeror1 / &
+        sqrt(pi * rhor * nzeror1*rho(k)) / (coef1+coef2)  
+    evapr2(i,j,k)  =  0.31 * 2. * pi  * nzeror1 * gamr2 * &
+         0.89 * sqrt(a_rain/(muelq*rrr1))/ &
+        (pi * rhor * nzeror1)**((5+b_rain)/8.) / (coef1+coef2) & 
              * rho(k)**((1+b_rain)/8.)*sqrt(pratio) 
 
   end do  

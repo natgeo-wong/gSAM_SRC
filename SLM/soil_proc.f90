@@ -11,7 +11,7 @@ use slm_vars, only : DBL,soilw, soilw_inc, soilt, precip_in, precip_sfc, ks, run
                      icemask, seaicemask, tfriz, tfrizs, &
                      drainage_flux, mws, mws_mx, snow_mass, snowt, &
                      cond_water, cond_ice, cond_snow, capa_water,  &
-                     capa_ice, rho_water, rho_ice, rho_snow, w_s_FC, landtype
+                     capa_ice, rho_water, rho_ice, rho_snow, w_s_FC, landtype, dorunoff
 use params, only: lfus
 IMPLICIT NONE
 INTEGER :: k
@@ -71,19 +71,25 @@ else
     (snow_mass(i,j).gt.0..or.snow_mass(i,j).eq.0.and.soilt(1,i,j).lt.tfriz)) then
         snow_mass(i,j) = snow_mass(i,j) + precip_sfc*dtn_dbl
         precip_sfc = 0.
+        snow_mass(i,j) = snow_mass(i,j) + mws(i,j)
+        mws(i,j) = 0.
   end if
         
 ! Evaporate/vapor-deposite snow:
 ! MK Dec, 2019
   if(snow_mass(i,j).gt.0.) then
     snow_mass(i,j) = max(0.,snow_mass(i,j) - evp_soil(i,j)*dtn_dbl)
+  else
+! Evaporate standing water:
+! MK Dec, 2019
+    mws(i,j) = max(0.,mws(i,j) - evp_soil(i,j)*dtn_dbl)
   end if
 
 !=================================================================================================
 ! Calculate precipitation infiltration rate into the first soil layer
 ! Note:
-! Infiltration occurs only the top layer is unsaturated and ground temperature
-! is above freezing point
+! MK 2025: Infiltration occurs only if any soil layer is unsaturated and ground temperature
+! is above freezing point (before it was only top soil layer)
 ! Max. infiltration rate is equal to top soil hydraulic conductivity @ sat.(ks).
 ! Marat: modification Feb 2017:
 ! before running off, the excess of water accumulates in puddle until maximum
@@ -91,23 +97,11 @@ else
 ! puddle water continues to infiltrate even  when there is no rain.
 ! Also use puddle parameterization for simple snow model: Marat, Apr 2017
 !=================================================================================================
-  IF((soilw(1,i,j).lt.1.0).and.(soilt(1,i,j).ge.tfriz)) THEN
+  IF(any(soilw(:,i,j).lt.1._DBL).and.(soilt(1,i,j).ge.tfriz)) THEN
       precip_in = (1.-IMPERV(i,j))*MIN(precip_sfc+mws(i,j)/dtn_dbl, ks(1,i,j))  ! unit : kg/m2/s
   ELSE
       precip_in = 0.0_DBL
   END IF
-  mws(i,j) = max(0.,mws(i,j) + (precip_sfc - precip_in)*dtn_dbl)
-  
-  if(mws(i,j).gt.mws_mx(i,j)) then
-     drain = (mws(i,j)-mws_mx(i,j))/dtn_dbl
-     mws(i,j) = mws_mx(i,j)
-  else
-     drain = 0.
-  end if
-
-  run_off_sfc = drain
-
-
 !=================================================================================================
 ! calculate diffusion coefficient and velocity for soil moisture transfer 
 ! at each interfacial layer(= between adjacent soil layers)
@@ -157,7 +151,8 @@ else
 
   ! no evaporation and precipitation infiltration from the soil itself if there is snow on in
   ! MK Dec, 2019
-  if(snow_mass(i,j).gt.0..and.soilt(1,i,j).lt.tfriz) then
+  ! Also, no soil top layer evaporation if there is standing water on the soil surface -MK Feb, 2025
+  if(mws(i,j).gt.0.or.snow_mass(i,j).gt.0..and.soilt(1,i,j).lt.tfriz) then
    evap = 0.
   else
    evap = 1.
@@ -168,7 +163,8 @@ else
   dd = soilw(1,i,j)& ! soil wetness at time step n
    -(max(0.,evp_soil(i,j))*evap & ! mm/s ; soil top evaporation
    +rootF(1,i,j)*evapo_dry*sw_wgt(1) & ! mm/s ; transpiration
-   -precip_in*evap) & ! mm/s 		! precipitation infiltration
+   -precip_in) & ! mm/s 		! precipitation infiltration
+!   -precip_in*evap) & ! mm/s 		! bug: MK 2025 precipitation infiltration
    *dtn_dbl/poro_soil(1,i,j)/s_depth_mm(1,i,j) ! s/mm
 
   bb = 1._DBL-cc + sh_eff_vel(1)*dtn_dbl/(s_depth_mm(1,i,j))
@@ -217,9 +213,9 @@ else
     soilw(k,i,j) = max(0.,beta(k)-alpha(k)*soilw(k+1,i,j))
   END DO 
 
+  dd = 0.
   if(any(soilw(:,i,j).gt.1._DBL)) then
   ! fix the levels where wetness exceeds 1 preserving total water:
-    dd = 0.
   ! compute the excess:
     do k=1,nsoil
      if(soilw(k,i,j).gt.1._dbl) then
@@ -228,7 +224,8 @@ else
      end if
     end do
   ! distribute  the excess among layer into deepest layers first:
-    do k=nsoil,1,-1
+  !  do k=nsoil,1,-1
+    do k=1,nsoil ! change the order for rain infiltration from the top when - MK 2025
      if(soilw(k,i,j).lt.1._DBL) then
        cc = min(dd,(1.-soilw(k,i,j))*poro_soil(k,i,j)*s_depth_mm(k,i,j))
        soilw(k,i,j) = soilw(k,i,j) + cc/(poro_soil(k,i,j)*s_depth_mm(k,i,j))
@@ -237,6 +234,26 @@ else
      end if
     end do
   end if
+
+! fixing the issue with rain infiltration even if soil is completely saturated
+! move all the access to mws and modify the precip_in accordinally
+
+  if(dd.gt.0.) then ! still some water left after saturating all the soil layers
+                    ! modify the precip_in so that the access of water is moved
+                    ! to the surface water
+    precip_in = precip_in-dd/dtn_dbl
+  end if
+
+  mws(i,j) = max(0.,mws(i,j) + (precip_sfc - precip_in)*dtn_dbl)
+  
+  if(.not.dorunoff.and.mws(i,j).gt.mws_mx(i,j)) then
+     drain = (mws(i,j)-mws_mx(i,j))/dtn_dbl
+     mws(i,j) = mws_mx(i,j)
+  else
+     drain = 0.
+  end if
+
+  run_off_sfc = drain
 
   soilw_inc(:) = soilw(:,i,j)-soilw_inc(:)
 

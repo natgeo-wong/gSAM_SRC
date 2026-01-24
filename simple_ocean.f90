@@ -107,10 +107,10 @@ select case (ocean_type)
      ly = 0.5*yv_gl(ny_gl+1)
      do j=1,ny
        if(dolatlon) then
-        phi = latitude(1,j)*pi/180.
+        phi = (latitude(1,j)-shift_sst)*pi/180.
        else
         yy = y_gl(j+jt)
-        phi = pi/180.*yy*2.5e-8*earth_factor*360.
+        phi = pi/180.*(yy*2.5e-8*earth_factor*360.-shift_sst)
        end if
        do i=1,nx
          if(landmask(i,j).eq.0.) then
@@ -155,10 +155,10 @@ select case (ocean_type)
      ly = 0.5*yv_gl(ny_gl+1)
      do j=1,ny
        if(dolatlon) then
-        phi = latitude(1,j)*pi/180.
+        phi = (latitude(1,j)-shift_sst)*pi/180.
        else
         yy = y_gl(j+jt)
-        phi = pi/180.*yy*2.5e-8*earth_factor*360.
+        phi = pi/180.*(yy*2.5e-8*earth_factor*360.-shift_sst)
        end if
        do i=1,nx
          if(landmask(i,j).eq.0.) then
@@ -179,10 +179,10 @@ select case (ocean_type)
      ly = 0.5*yv_gl(ny_gl+1)
      do j=1,ny
        if(dolatlon) then
-        phi = latitude(1,j)*pi/180.
+        phi = (latitude(1,j)-shift_sst)*pi/180.
        else
         yy = y_gl(j+jt)
-        phi = pi/180.*yy*2.5e-8*earth_factor*360.
+        phi = pi/180.*(yy*2.5e-8*earth_factor*360.-shift_sst)
        end if
        do i=1,nx
          if(landmask(i,j).eq.0.) then
@@ -210,10 +210,10 @@ select case (ocean_type)
      ly = 0.5*yv_gl(ny_gl+1)
      do j=1,ny
        if(dolatlon) then
-        phi = latitude(1,j)*pi/180.
+        phi = (latitude(1,j)-shift_sst)*pi/180.
        else
         yy = y_gl(j+jt)
-        phi = pi/180.*yy*2.5e-8*earth_factor*360.
+        phi = pi/180.*(yy*2.5e-8*earth_factor*360.-shift_sst)
        end if
        do i=1,nx
          if(landmask(i,j).eq.0.) then
@@ -241,7 +241,7 @@ select case (ocean_type)
 
      ly = pi
      do j=1,ny
-        phi = latitude(1,j)*pi/180.
+        phi = (latitude(1,j)-shift_sst)*pi/180.
        do i=1,nx
          if(landmask(i,j).eq.0.) sstxy(i,j) = tabs_s+0.5*delta_sst*cos(2*pi*phi/ly) - t00
        end do

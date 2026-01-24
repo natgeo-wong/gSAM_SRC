@@ -277,18 +277,23 @@ if(.not.readinit) then
  !  Utilize 1976 standard atmosphere for points above sounding:
  
  
-  call atmosphere(z(k-1)/1000.,ratio_p1,rrr1,ratio_t1)
-  call atmosphere(z(k)/1000.,ratio_p2,rrr1,ratio_t2)
+  if(k.gt.1.) then
+   call atmosphere(z(k-1)/1000.,ratio_p1,rrr1,ratio_t1)
+   call atmosphere(z(k)/1000.,ratio_p2,rrr1,ratio_t2)
  
-  tabs0(k)=ratio_t2/ratio_t1*tabs0(k-1)
-  if(.not.(dodns.or.dosimplesnd)) then
-   presi(k+1)=presi(k)*exp(-ggr/rgas/tabs0(k)*(zi(k+1)-zi(k)))
-   pres(k) = 0.5*(presi(k)+presi(k+1))
+   tabs0(k)=ratio_t2/ratio_t1*tabs0(k-1)
+   if(.not.(dodns.or.dosimplesnd)) then
+    presi(k+1)=presi(k)*exp(-ggr/rgas/tabs0(k)*(zi(k+1)-zi(k)))
+    pres(k) = 0.5*(presi(k)+presi(k+1))
+   end if
+   prespot(k)=(1000./pres(k))**(rgas/cp)
+   q0(k) = q0(k-1)*exp(-(z(k)-z(k-1))/3000.) ! always decrease q0 with height
+   u0(k)=u0(k-1)
+   v0(k)=v0(k-1)
+  else
+   if(masterproc) print*,'in setdata, starndard atmosphere is called when no valid sounding is given'
+   call task_abort()
   end if
-  prespot(k)=(1000./pres(k))**(rgas/cp)
-  q0(k) = q0(k-1)*exp(-(z(k)-z(k-1))/3000.) ! always decrease q0 with height
-  u0(k)=u0(k-1)
-  v0(k)=v0(k-1)
   goto 13
  12 continue
   if(tabssound) then
@@ -635,4 +640,27 @@ subroutine snd_cap(u,v)
     v = vg+(v-vg)*coef
  end if
 end
+
+
+!subroutine wind_cap(u,v)
+! use params, only: cap_wind
+! use grid, only: nx,ny,nzm
+! implicit none
+! real, intent(inout) ::  u(:,:,:),v(:,:,:)
+! real vel, coef
+! integer i,j,k
+! do k=1,nzm
+!  do j=1,ny
+!   do i=1,nx
+!     vel = sqrt((u(i,j,k)+u(i+1,j,k))**2+(v(i,j,k)**2)
+!     if(vel.gt.cap_wind) then
+!       coef = cap_wind/vel
+!       u(i,j,k) = u(i,j,k)*coef
+!       v(i,j,k) = v(i,j,k)*coef
+!     end if
+!   end do
+!  end do
+! end do
+!end
+
 

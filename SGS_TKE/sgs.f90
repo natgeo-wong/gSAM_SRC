@@ -89,6 +89,8 @@ logical:: dosidewalls = .false. ! do sidewalls at diff temperature: two at t_bot
 real:: delta_max = 1000. ! max hor. grid spacing in length-scale computation in tke_full
                          ! affects eddy diffusivities.
 
+logical:: doaddTKEdiss = .false. ! add SGS tke dissipation as heating to t() - MK 2025
+
 ! Local diagnostics:
 
 real:: tkesbbuoy(nz)=0., tkesbshear(nz)=0., tkesbdiss(nz)=0. , tkesbdiff(nz)=0.
@@ -105,7 +107,7 @@ subroutine sgs_setparm()
 
   !======================================================================
   NAMELIST /SGS_TKE/ dosmagor, tk_factor, dodns, PR_DNS, DIFF_DNS, RHO_DNS, PRES_DNS, &
-                     dochamber, t_top, t_bot, t_wall, dosidewalls, delta_max 
+                     dochamber, t_top, t_bot, t_wall, dosidewalls, delta_max, doaddTKEdiss 
 
   NAMELIST /BNCUIODSBJCB/ place_holder
 
@@ -233,15 +235,17 @@ subroutine sgs_init()
          if(masterproc) print*,'dt is greater than maximum allowed time step for DNS. Stop..'
          call task_abort()
         end if
-     if(dochamber) then
+      if(dochamber) then
        write(*,*) 'Simulation of A chamber'
        write(*,*) 'wall temperature t_wall=', t_wall
        if(.not.dosidewalls) write(*,*) 'T_wall = ', t_wall
        if(dosidewalls) write(*,*) 'dosidewalls = ', dosidewalls
-     end if
+      end if
      else 
       print*,'dosmagor=',dosmagor
       print*,'tk_factor=',tk_factor
+      print*,'delta_max=',delta_max
+      print*,'doaddTKEdiss=',doaddTKEdiss
       if(dosmagor) then
         write(*,*) 'Smagorinsky SGS Closure'
       else

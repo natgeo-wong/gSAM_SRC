@@ -18,70 +18,57 @@ integer icondavg, ierr
 real tmp
 
 !--------------------------------------
-! First check if the domains sizes are legit, that is divisible by 2,3, and 5 only:
-
-  if(.not.(Productof235(nx_gl).and.Productof235(ny_gl))) then
-   if(masterproc) print*,'nx_gl and ny_gl should be divisible only by 2,3,5. Exit...'
-   call task_abort()
-  end if
-
-!--------------------------------------
 
 NAMELIST /PARAMETERS/ dodamping, doupperbound, docloud, doprecip, & 
-        dolongwave, doshortwave, dosgs, dz, doconstdz, &
-        docoriolis, docoriolisz, dosurface, dolargescale, doradforcing, &
-	fluxt0,fluxq0,tau0,tabs_s,z0,nelapse, dt, dx, dy,  &
-        fcor, ug, vg, nstop, caseid, case_restart,caseid_restart, &
-	nstat, nstatfrq, nprint, nrestart, doradsimple, &
-	nsave3D, nsave3Dstart, nsave3Dend, dosfcforcing, &
-	donudging_uv, donudging_tq, &
-        donudging_t, donudging_q, tauls,tautqls,&
-        nudging_uv_z1, nudging_uv_z2, nudging_t_z1, nudging_t_z2, &
-        nudging_q_z1, nudging_q_z2, dofplane, &
-	timelargescale, longitude0, latitude0, day0, nrad, &
-	OCEAN,LAND,ISLAND,SFC_FLX_FXD,SFC_TAU_FXD, &
-        doensemble, nensemble, dowallx, dowally, &
-        nsave2D, nsave2Dstart, nsave2Dend, qnsave3D, & 
-        docolumn, save2Dbin, save2Davg, save3Dbin, &
-        save2Dsep, save3Dsep, dogzip2D, dogzip3D, restart_sep, &
-        doseasons, doperpetual, doradhomo, dosfchomo, doisccp, &
-        domodis, domisr, dodynamicocean, ocean_type, delta_sst, &
-        depth_slab_ocean, Szero, deltaS, timesimpleocean, &
-	dosolarconstant, solar_constant, zenith_angle, rundatadir, &
-        dotracers, perturb_type, &
-        doSAMconditionals, dosatupdnconditionals, &
-        doscamiopdata, iopfile, dozero_out_day0, &
-        nstatmom, nstatmomstart, nstatmomend, savemomsep, savemombin, &
-        nmovie, nmoviestart, nmovieend, nrestart_skip, &
-        bubble_x0,bubble_y0,bubble_z0,bubble_radius_hor, &
-        bubble_radius_ver,bubble_dtemp,bubble_dq, dosmoke, dossthomo, &
-        rad3Dout, nxco2, dosimfilesout, notracegases, &
-        doradlat, doradlon, ncycle_max, doseawater, doterrain, dobufferzonex, &
-        terrain_type, dobufferzoney, island_x1, island_x2, island_y1, island_y2, &
-        doroundisland, island_radius, bufferzonex, bufferzoney, &
-        sst_climo, tau_ocean, dosstclimo, dolatlon, dodamping_poles, dodebug, &
-        doglobal, readinit, landmaskfile, sstfile, initfile, terrainfile, &
-        readsst, readterr, readlandmask, earth_factor, dodamping_w, &
-        reado3, o3file, n2ox, ch4x, cfc11x, cfc12x, &
-        nsave2DZ, nsave2DZstart, nsave2DZend, save2DZsep, dogzip2DZ, dogzip2DL, &
-        nsave2DL, nsave2DLstart, nsave2DLend, save2DLbin, save2DLavg, save2DLsep, dogzip2DL, &
-        dopointsource, pointsource_start_step, year0, nens, date0, dofcast, save2Drada, &
-        readlatlon, latlonfile, doslabocean, ncallocean, damping_u_cu, damping_w_cu, dohs94, &
-        nub, readlat, gmg_precision, doimplicitdiff, dodamping_u, LES_S, &
-        dooceanonly, nstatcoars, nstatcoarsstart, nstatcoarsend, savecoarsbin, &
-        donudge3D,nudge3D_dir,nudge3D_file, nudge3D_tau, dofcast_ice, nfiles3D, nfilescoars, &
-        docap_snd_cu, cap_snd_cu, tracer_source_type,  dofixdynamics,fixdynamics_type, &
-        donodynamics, doflat, doradavg, dosaferestart, gamma_RAVE, & 
-        nadv_mom, alpha_hybrid, doequilocean, dodatefilename, donobuoyancy, dostatcoars, &
-        donorestart, doequinox, pointsource_stop_step, latlonfilebin, &
-        nsaveM, nsaveMstart, nsaveMend, saveMbin, saveMsep, saveMavg, dogzipM, save2Dradac, &
-        doterrhyb, doterrepair, dometric, npressure_iter, doregion, donudging_w, &
-        docheckmom, docheckenergy, dotrsfcflux, dlon, dlat, dofliplon, &
-        dobuildings, dossthomozonal, doseaice, seaicethickness, doradhomozonal, &
-        nrad_ems, doseaiceevol, docup, n_cup, dotc, save3Dnetcdf, save2Dnetcdf, save2DZnetcdf, &
-        saveMnetcdf, save2DLnetcdf, donearglobal, w3D_pressure, docyclic, cycle_period, &
-        read_meters, nrestart_steps, doglobalpresets, dosimplesnd, cwp_threshold, &
-        shift_sst, lhf_fudge, shf_fudge, nelapse_minutes
+ dolongwave, doshortwave, dosgs, dz, doconstdz, &
+ docoriolis, docoriolisz, dosurface, dolargescale, doradforcing, &
+ fluxt0,fluxq0,tau0,tabs_s,z0,nelapse, dt, dx, dy,  &
+ fcor, ug, vg, nstop, caseid, case_restart,caseid_restart, &
+ nstat, nstatfrq, nprint, nrestart, doradsimple, &
+ nsave3D, nsave3Dstart, nsave3Dend, dosfcforcing, &
+ donudging_uv, donudging_tq, donudging_t, donudging_q, tauls,tautqls,&
+ nudging_uv_z1, nudging_uv_z2, nudging_t_z1, nudging_t_z2, &
+ nudging_q_z1, nudging_q_z2, dofplane, timelargescale, longitude0, latitude0, day0, nrad, &
+ OCEAN,LAND,ISLAND,SFC_FLX_FXD,SFC_TAU_FXD, doensemble, nensemble, dowallx, dowally, &
+ nsave2D, nsave2Dstart, nsave2Dend, qnsave3D, docolumn, save2Dbin, save2Davg, save3Dbin, &
+ save2Dsep, save3Dsep, dogzip2D, dogzip3D, restart_sep, &
+ doseasons, doperpetual, doradhomo, dosfchomo, doisccp, &
+ domodis, domisr, dodynamicocean, ocean_type, delta_sst, &
+ depth_slab_ocean, Szero, deltaS, timesimpleocean, &
+ dosolarconstant, solar_constant, zenith_angle, rundatadir, dotracers, perturb_type, &
+ doSAMconditionals, dosatupdnconditionals, doscamiopdata, iopfile, dozero_out_day0, &
+ nstatmom, nstatmomstart, nstatmomend, savemomsep, savemombin, &
+ nmovie, nmoviestart, nmovieend, nrestart_skip, bubble_x0,bubble_y0,bubble_z0,bubble_radius_hor, &
+ bubble_radius_ver,bubble_dtemp,bubble_dq, dosmoke, dossthomo, &
+ rad3Dout, nxco2, dosimfilesout, notracegases, &
+ doradlat, doradlon, ncycle_max, doseawater, doterrain, dobufferzonex, &
+ terrain_type, dobufferzoney, island_x1, island_x2, island_y1, island_y2, &
+ doroundisland, island_radius, bufferzonex, bufferzoney, &
+ sst_climo, tau_ocean, dosstclimo, dolatlon, dodamping_poles, dodebug, &
+ doglobal, readinit, landmaskfile, sstfile, initfile, terrainfile, &
+ readsst, readterr, readlandmask, earth_factor, dodamping_w, &
+ reado3, o3file, n2ox, ch4x, cfc11x, cfc12x, &
+ nsave2DZ, nsave2DZstart, nsave2DZend, save2DZsep, dogzip2DZ, dogzip2DL, &
+ nsave2DL, nsave2DLstart, nsave2DLend, save2DLbin, save2DLavg, save2DLsep, dogzip2DL, &
+ dopointsource, pointsource_start_step, year0, nens, date0, dofcast, save2Drada, &
+ readlatlon, latlonfile, doslabocean, ncallocean, damping_u_cu, damping_w_cu, dohs94, &
+ nub, readlat, gmg_precision, doimplicitdiff, dodamping_u, LES_S, &
+ dooceanonly, nstatcoars, nstatcoarsstart, nstatcoarsend, savecoarsbin, &
+ donudge3D,nudge3D_dir,nudge3D_file, nudge3D_tau, dofcast_ice, nfiles3D, nfilescoars, &
+ docap_snd_cu, cap_snd_cu, tracer_source_type,  dofixdynamics,fixdynamics_type, &
+ donodynamics, doflat, doradavg, dosaferestart, gamma_RAVE, & 
+ nadv_mom, alpha_hybrid, doequilocean, dodatefilename, donobuoyancy, dostatcoars, &
+ donorestart, doequinox, pointsource_stop_step, latlonfilebin, &
+ nsaveM, nsaveMstart, nsaveMend, saveMbin, saveMsep, saveMavg, dogzipM, save2Dradac, &
+ doterrhyb, doterrepair, dometric, npressure_iter, doregion, donudging_w, &
+ docheckmom, docheckenergy, dotrsfcflux, dlon, dlat, dofliplon, &
+ dobuildings, dossthomozonal, doseaice, seaicethickness, doradhomozonal, &
+ nrad_ems, doseaiceevol, docup, n_cup, dotc, save3Dnetcdf, save2Dnetcdf, save2DZnetcdf, &
+ saveMnetcdf, save2DLnetcdf, donearglobal, w3D_pressure, docyclic, cycle_period, &
+ read_meters, nrestart_steps, doglobalpresets, dosimplesnd, cwp_threshold, &
+ shift_sst, lhf_fudge, shf_fudge, nelapse_minutes, tau_fudge, snow2Dout, &
+ nudge3Dstep_start, nudge3Dstep_end, dospectralnudging, nx_spectral, ny_spectral, &
+ nstep_spectral, do_cap_wind, cap_wind 
 
 !----------------------------------
 !  Read namelist variables from the standard input:
@@ -106,6 +93,20 @@ if(masterproc) then
       write(55,*) 
       close(55)
 end if
+
+!--------------------------------------
+! First check if the domains sizes are legit, that is divisible by 2,3, and 5 only:
+
+  if(mod(nx_gl,2).ne.0.or.RUN3D.and.mod(ny_gl,2).ne.0) then
+   if(masterproc) print*,'nx_gl and ny_gl (if 3D) should be even numbers. Exit...'
+   call task_abort()
+  end if
+
+  if(.not.Productof235(nx_gl).or.RUN3D.and.(.not.Productof235(ny_gl))) then
+   if(masterproc) print*,'nx_gl and ny_gl should be divisible only by 2,3,5. Exit...'
+   call task_abort()
+  end if
+
 
 !------------------------------------
 !  Set parameters 
@@ -315,8 +316,22 @@ if(doregion) then
  dowally = .true.
  dobufferzonex = .true.
  dobufferzoney = .true.
- bufferzonex = 0.1
- bufferzoney = 0.1
+ if(bufferzonex.eq.0.) bufferzonex = 0.1
+ if(bufferzoney.eq.0.) bufferzoney = 0.1
+ if(dospectralnudging.and.(nx_spectral.le.0.or.ny_spectral.le.0)) then
+   if(masterproc) print*,' spectral nudging requires setting nx_spectral and ny_spectral. exit.'
+   call task_abort()
+ end if
+else
+ if(dospectralnudging) then
+   if(masterproc) print*,' spectral nudging requires doregion=.true. exit'
+   call task_abort()
+ end if
+end if
+
+if(do_cap_wind.and.cap_wind.eq.0.) then
+   if(masterproc) print*,'cap_wind should be set when do_cap_wind=.true. exit'
+   call task_abort()
 end if
 
 if(.not.doterrain) npressure_iter = 0

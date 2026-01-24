@@ -13,15 +13,14 @@ implicit none
 real(8) coef, coef1, xxx, yyy, ddd1, ddd2, iddd, tmp
 integer i,j,k,it,jt
 real fld, fld1
-real, allocatable :: tend(:,:,:) 
-real tau(nzm), taum, taubound, taubound1
+real tend 
+real tau(nzm), taum(nzm), taubound, taubound1, lamda, lamda1, smooth, sss
 real nu, tauz(nzm),zzz, tau_max
 real(8) buf1(2), buf2(2), veladj, dxy
 logical uninitialized 
-
-! Changes:
-! 02/2005 added logical variable uninitialized to fix unitialized 
-! observational arrays when regional run is restarted with icycle>1
+real tend_in(nx,ny,nzm)
+integer, parameter :: kblock = 8
+smooth(sss) = 0.5*(1.+cos(3.14159265*sss)) ! smooth transition function 0 < sss < 1
 
 call t_startf ('nudging')
 
@@ -36,8 +35,16 @@ if(donudge3D.or.doregion) then
 ! ------------------------------------------------------------
 ! precompute damping coefficients around lateral  boundaries if required
 
- taubound = 10.*dt
- taubound1 = nudge3D_tau
+ taubound = 10.*dt     ! nudging time scale at the boundary
+ taubound1 = nudge3D_tau ! in the inner domain
+
+ lamda = 1./taubound
+ if(taubound1.lt.taubound) then
+   lamda1 = 0.
+ else
+   lamda1 = 1./taubound1
+ end if
+
  if(doregion.and..not.allocated(tau_nudge3D)) then
     if(nudge3D_tau.eq.0..and..not.doregion) then
      if(masterproc) print*,'ERROR: donudge3D=T, but nudge3D_tau is not defined.'
@@ -55,11 +62,15 @@ if(donudge3D.or.doregion) then
       do i=1,nx
         xxx = (i+it-1.)*dx*muv_gl(ny_gl/(YES3D+1))
         if(xxx.le.ddd1) then
-          tau_nudge3D(i,:) = 1./(taubound*(1.-xxx*iddd)+taubound1*xxx*iddd)
-          tau_nudge3Dv(i,:) = 1./(taubound*(1.-xxx*iddd)+taubound1*xxx*iddd)
+          tmp = lamda1+(lamda-lamda1)*smooth(xxx*iddd)
+          tau_nudge3D(i,:) = tmp
+          tau_nudge3D(i,:) = tmp
+          tau_nudge3Dv(i,:) = tmp
         else if(xxx.ge.ddd2) then
-          tau_nudge3D(i,:) = 1./(taubound*(xxx-ddd2)*iddd+taubound1*(1.-(xxx-ddd2)*iddd))
-          tau_nudge3Dv(i,:) = 1./(taubound*(xxx-ddd2)*iddd+taubound1*(1.-(xxx-ddd2)*iddd))
+          tmp = lamda1+(lamda-lamda1)*smooth(1.-(xxx-ddd2)*iddd)
+          tau_nudge3D(i,:) = tmp
+          tau_nudge3D(i,:) = tmp
+          tau_nudge3Dv(i,:) = tmp
         end if
       end do
       ddd1 = bufferzonex/2.*(nx_gl+1)*dx*muv_gl(ny_gl/(YES3D+1))
@@ -68,9 +79,9 @@ if(donudge3D.or.doregion) then
       do i=1,nx+1
         xxx = (i+it-1.)*dx*muv_gl(ny_gl/(YES3D+1))
         if(xxx.le.ddd1) then
-          tau_nudge3Du(i,:) = 1./(taubound*(1.-xxx*iddd)+taubound1*xxx*iddd)
+          tau_nudge3Du(i,:) = lamda1+(lamda-lamda1)*smooth(xxx*iddd)
         else if(xxx.ge.ddd2) then
-          tau_nudge3Du(i,:) = 1./(taubound*(xxx-ddd2)*iddd+taubound1*(1.-(xxx-ddd2)*iddd))
+          tau_nudge3Du(i,:) = lamda1+(lamda-lamda1)*smooth(1.-(xxx-ddd2)*iddd)
         end if
       end do
 
@@ -83,7 +94,7 @@ if(donudge3D.or.doregion) then
       do j=1,ny
         yyy = y_gl(j+jt)-y_gl(1)
         if(yyy.le.ddd1) then
-         tmp = 1./(taubound*(1.-yyy*iddd)+taubound1*yyy*iddd)
+         tmp = lamda1+(lamda-lamda1)*smooth(yyy*iddd)
          do i=1,nx
            tau_nudge3D(i,j) = max(tau_nudge3D(i,j),tmp) 
          end do  
@@ -91,7 +102,7 @@ if(donudge3D.or.doregion) then
            tau_nudge3Du(i,j) = max(tau_nudge3Du(i,j),tmp)
          end do
         else if(yyy.ge.ddd2) then
-         tmp = 1./(taubound*(yyy-ddd2)*iddd+taubound1*(1.-(yyy-ddd2)*iddd))
+         tmp = lamda1+(lamda-lamda1)*smooth(1.-(yyy-ddd2)*iddd)
          do i=1,nx
            tau_nudge3D(i,j) = max(tau_nudge3D(i,j),tmp)
          end do
@@ -106,12 +117,12 @@ if(donudge3D.or.doregion) then
       do j=1,ny+YES3D
         yyy = yv_gl(j+jt)-yv_gl(1)
         if(yyy.le.ddd1) then
-          tmp = 1./(taubound*(1.-yyy*iddd)+taubound1*yyy*iddd)
+          tmp = lamda1+(lamda-lamda1)*smooth(yyy*iddd)
           do i=1,nx
            tau_nudge3Dv(i,j) = max(tau_nudge3Dv(i,j),tmp)
           end do
         else if(yyy.ge.ddd2) then
-          tmp = 1./(taubound*(yyy-ddd2)*iddd+taubound1*(1.-(yyy-ddd2)*iddd))
+          tmp = lamda1+(lamda-lamda1)*smooth(1.-(yyy-ddd2)*iddd)
           do i=1,nx
            tau_nudge3Dv(i,j) = max(tau_nudge3Dv(i,j),tmp)
           end do
@@ -148,7 +159,6 @@ if(donudge3D.or.doregion) then
       allocate(qobs(nx,ny,nzm,2))
       uninitialized = .true.
   end if
-  allocate(tend(nx,ny,nzm))
   if(donudge3D) then
     if(uninitialized.or.(dayfld3Dobs(1).eq.0.or.dayfld3Dobs(2).gt.0..and.day.gt.dayfld3Dobs(2)).and.icycle.eq.1) &
           call read_nudging(nudge3D_dir,nudge3D_file,uobs,vobs,wobs,tobs,qobs,dayfld3Dobs)
@@ -160,48 +170,135 @@ if(donudge3D.or.doregion) then
   else
    coef = 0.
   end if
-  if(donudging_uv) then
-    taum = 1./nudge3D_tau
+!====================================================================================
+! Nudging U
+
+  if(donudging_uv.and.nstep.ge.nudge3Dstep_start.and.nstep.le.nudge3Dstep_end) then
+    do k=1,nzm
+     if(z(k).ge.nudging_uv_z1.and.z(k).le.nudging_uv_z2) then
+        taum(k) = 1./nudge3D_tau
+     else
+        taum(k) = 0. 
+     end if
+    end do
+    if(.not.allocated(tend_in_u)) allocate(tend_in_u(nx,ny,nzm))
+    if(.not.dospectralnudging.or.dospectralnudging.and. &
+                (icycle.eq.1.and.mod(nstep-1,nstep_spectral).eq.0)) then
+      do k=1,nzm
+        do j=1,ny
+          do i=1,nx
+            fld = uobs(i,j,k,1)+(uobs(i,j,k,2)-uobs(i,j,k,1))*coef
+            tend_in_u(i,j,k) = (fld-u(i,j,k))*taum(k)*terrau(i,j,k)
+          end do
+        end do
+      end do 
+      if(dospectralnudging) call box_smooth_3d(tend_in_u,terrau(1:nx,1:ny,1:nzm),&
+           nx,ny,nzm,nsubdomains_x,nsubdomains_y,nx_spectral,ny_spectral,comm,kblock)
+     end if
+     tend_in(:,:,:) = tend_in_u(:,:,:)
   else
     taum = 0.
+    tend_in = 0.
   end if
   do k=1,nzm
    do j=1,ny
      do i=1,nx
+       if(taum(k).gt.max(tau_nudge3Du(i,j),tauz(k))) then
+        tend = tend_in(i,j,k)
+       else
         fld = uobs(i,j,k,1)+(uobs(i,j,k,2)-uobs(i,j,k,1))*coef
-        tend(i,j,k) = -(u(i,j,k)-fld)*max(taum,tau_nudge3Du(i,j),tauz(k))*terrau(i,j,k)
-        dudt(i,j,k,na)=dudt(i,j,k,na)+tend(i,j,k)
+        tend = (fld-u(i,j,k))*max(tau_nudge3Du(i,j),tauz(k))*terrau(i,j,k)
+       end if
+       dudt(i,j,k,na)=dudt(i,j,k,na)+tend
      end do
    end do
   end do
-!  call tend_nudge(tend(1:nx,1:ny,1:nzm),mu(1:ny),ady(1:ny),terrau(1:nx,1:ny,1:nzm),1)
+!====================================================================================
+! Nudging V
+
+  if(donudging_uv.and.nstep.ge.nudge3Dstep_start.and.nstep.le.nudge3Dstep_end) then
+    do k=1,nzm
+     if(z(k).ge.nudging_uv_z1.and.z(k).le.nudging_uv_z2) then
+        taum(k) = 1./nudge3D_tau
+     else
+        taum(k) = 0. 
+     end if
+    end do
+    if(.not.allocated(tend_in_v)) allocate(tend_in_v(nx,ny,nzm))
+    if(.not.dospectralnudging.or.dospectralnudging.and. &
+                (icycle.eq.1.and.mod(nstep-1,nstep_spectral).eq.0)) then
+      do k=1,nzm
+        do j=1,ny
+          do i=1,nx
+            fld = vobs(i,j,k,1)+(vobs(i,j,k,2)-vobs(i,j,k,1))*coef
+            tend_in_v(i,j,k) = (fld-v(i,j,k))*taum(k)*terrav(i,j,k)
+          end do
+        end do
+      end do 
+      if(dospectralnudging) call box_smooth_3d(tend_in_v,terrav(1:nx,1:ny,1:nzm),&
+          nx,ny,nzm,nsubdomains_x,nsubdomains_y,nx_spectral,ny_spectral,comm,kblock)
+     end if
+     tend_in(:,:,:) = tend_in_v(:,:,:)
+  else
+    taum = 0.
+    tend_in = 0.
+  end if
   do k=1,nzm
    do j=1,ny
      do i=1,nx
+       if(taum(k).gt.max(tau_nudge3Dv(i,j),tauz(k))) then
+        tend = tend_in(i,j,k)
+       else
         fld = vobs(i,j,k,1)+(vobs(i,j,k,2)-vobs(i,j,k,1))*coef
-        tend(i,j,k) = -(v(i,j,k)-fld)*max(taum,tau_nudge3Dv(i,j),tauz(k))*terrav(i,j,k)
-        dvdt(i,j,k,na)=dvdt(i,j,k,na)+tend(i,j,k)
+        tend = (fld-v(i,j,k))*max(tau_nudge3Dv(i,j),tauz(k))*terrav(i,j,k)
+       end if
+       dvdt(i,j,k,na)=dvdt(i,j,k,na)+tend
      end do
    end do
   end do
-!  call tend_nudge(tend(1:nx,1:ny,1:nzm),muv(1:ny),adyv(1:ny),terrav(1:nx,1:ny,1:nzm),2)
-  if(donudging_w) then
-    taum = 1./nudge3D_tau
+!====================================================================================
+! Nudging W
+
+  if(donudging_w.and.nstep.ge.nudge3Dstep_start.and.nstep.le.nudge3Dstep_end) then
+    do k=1,nzm
+     if(z(k).ge.nudging_uv_z1.and.z(k).le.nudging_uv_z2) then
+        taum(k) = 1./nudge3D_tau
+     else
+        taum(k) = 0.
+     end if
+    end do
+    do k=1,nzm
+      do j=1,ny
+        do i=1,nx
+          fld = wobs(i,j,k,1)+(wobs(i,j,k,2)-wobs(i,j,k,1))*coef
+          tend_in(i,j,k) = (fld-w(i,j,k))*taum(k)*terraw(i,j,k)
+        end do
+      end do
+    end do
+    if(dospectralnudging) call box_smooth_3d(tend_in,terraw(1:nx,1:ny,1:nzm),&
+        nx,ny,nzm,nsubdomains_x,nsubdomains_y,nx_spectral,ny_spectral,comm,kblock)
   else
     taum = 0.
+    tend_in = 0.
   end if
   do k=1,nzm
     do j=1,ny
       do i=1,nx
+       if(taum(k).gt.max(tau_nudge3D(i,j),tauz(k))) then
+        tend = tend_in(i,j,k)
+       else
          fld = wobs(i,j,k,1)+(wobs(i,j,k,2)-wobs(i,j,k,1))*coef
-         tend(i,j,k) = -(w(i,j,k)-fld)*max(taum,tau_nudge3D(i,j),tauz(k))*terraw(i,j,k)
-         dwdt(i,j,k,na)=dwdt(i,j,k,na)+tend(i,j,k)
+         tend = (fld-w(i,j,k))*max(tau_nudge3D(i,j),tauz(k))*terraw(i,j,k)
+       end if
+       dwdt(i,j,k,na)=dwdt(i,j,k,na)+tend
       end do
     end do
   end do
-!  call tend_nudge(tend(1:nx,1:ny,1:nzm),muv(1:ny),adyv(1:ny),terrav(1:nx,1:ny,1:nzm),2)
 
-! nudge boundary velocities and scalars for doregion=.true.
+!====================================================================================
+! nudge velocities normal to the lateral boundaries for doregion=.true.
+! Don;t just specify them, nudge over a small time scale
+
   if(doregion) then
     call task_rank_to_index(rank,it,jt)
     if(it.eq.0) then
@@ -237,46 +334,89 @@ if(donudge3D.or.doregion) then
       end do
     end if
    end if ! doregion
-!-------------------------------------------------------------------------------
+!====================================================================================
+! Nudging T
 
-    if(donudging_tq.or.donudging_t) then
-      taum = 1./nudge3D_tau
+    if((donudging_tq.or.donudging_t) &
+          .and.nstep.ge.nudge3Dstep_start.and.nstep.le.nudge3Dstep_end) then
+      do k=1,nzm
+        if(z(k).ge.nudging_t_z1.and.z(k).le.nudging_t_z2) then
+           taum(k) = 1./nudge3D_tau
+        else
+           taum(k) = 0.
+        end if
+      end do
+      do k=1,nzm
+        do j=1,ny
+          do i=1,nx
+            fld = tobs(i,j,k,1)+(tobs(i,j,k,2)-tobs(i,j,k,1))*coef
+            tend_in(i,j,k) = (fld-t(i,j,k))*taum(k)
+          end do
+        end do
+      end do
+      if(dospectralnudging) call box_smooth_3d(tend_in,terra(1:nx,1:ny,1:nzm),&
+          nx,ny,nzm,nsubdomains_x,nsubdomains_y,nx_spectral,ny_spectral,comm,kblock)
     else
       taum = 0.
+      tend_in = 0.
     end if
     do k=1,nzm
      do j=1,ny
        do i=1,nx
+         if(taum(k).gt.max(tau_nudge3D(i,j),tauz(k))) then
+          tend = tend_in(i,j,k)
+         else
           fld = tobs(i,j,k,1)+(tobs(i,j,k,2)-tobs(i,j,k,1))*coef
-          tend(i,j,k) = -(t(i,j,k)-fld-gamaz(k))*max(taum,tau_nudge3D(i,j),tauz(k))
-          t(i,j,k)=t(i,j,k)+tend(i,j,k)*dtn
+          tend = (fld+gamaz(k)-t(i,j,k))*max(tau_nudge3D(i,j),tauz(k))
+         end if
+         t(i,j,k)=t(i,j,k)+tend*dtn
        end do
      end do
     end do
- !  call tend_nudge(tend(1:nx,1:ny,1:nzm),mu(1:ny),ady(1:ny),terra(1:nx,1:ny,1:nzm),3)
   
-    if(donudging_tq.or.donudging_q) then
-      taum = 1./nudge3D_tau
+!====================================================================================
+! Nudging Q
+
+    if((donudging_tq.or.donudging_q) &
+          .and.nstep.ge.nudge3Dstep_start.and.nstep.le.nudge3Dstep_end) then
+      do k=1,nzm
+        if(z(k).ge.nudging_q_z1.and.z(k).le.nudging_q_z2) then
+           taum(k) = 1./nudge3D_tau
+        else
+           taum(k) = 0.
+        end if
+      end do
+      do k=1,nzm
+        do j=1,ny
+          do i=1,nx
+            fld = qobs(i,j,k,1)+(qobs(i,j,k,2)-qobs(i,j,k,1))*coef
+            tend_in(i,j,k) = (fld-micro_field(i,j,k,index_water_vapor))*taum(k)
+          end do
+        end do
+      end do
+      if(dospectralnudging) call box_smooth_3d(tend_in,terra(1:nx,1:ny,1:nzm),&
+          nx,ny,nzm,nsubdomains_x,nsubdomains_y,nx_spectral,ny_spectral,comm,kblock)
     else
       taum = 0.
+      tend_in = 0.
     end if
     do k=1,nzm
      do j=1,ny
        do i=1,nx
+         if(taum(k).gt.max(tau_nudge3D(i,j),tauz(k))) then
+          tend = tend_in(i,j,k)
+         else
           fld = qobs(i,j,k,1)+(qobs(i,j,k,2)-qobs(i,j,k,1))*coef
-          tend(i,j,k) = -(micro_field(i,j,k,index_water_vapor)-fld)* &
-                          max(taum,tau_nudge3D(i,j),tauz(k))
-          micro_field(i,j,k,index_water_vapor)=micro_field(i,j,k,index_water_vapor)+tend(i,j,k)*dtn
+          tend = (fld-micro_field(i,j,k,index_water_vapor))*max(tau_nudge3D(i,j),tauz(k))
+         end if
+         micro_field(i,j,k,index_water_vapor)=micro_field(i,j,k,index_water_vapor)+tend*dtn
        end do
      end do
     end do
-!  call tend_nudge(tend(1:nx,1:ny,1:nzm),mu(1:ny),ady(1:ny),terra(1:nx,1:ny,1:nzm),3)
-
-  deallocate(tend)
 
 else
 
-!--------------------------------------------------------
+!==================================================================
 ! nidging to 1D data in snd file
 
   coef = 1./tauls

@@ -4,7 +4,7 @@ subroutine write_fields2D
 	
 use vars
 use params
-use terrain, only: k_terra,elevationg
+use terrain, only: k_terra,elevationg,elevation
 use slm_vars, only: landtype,landicemask,seaicemask,icemask
 use tracers, only: ntracers, tr_xy, tr_ac_xy, tr_acs_xy, tracerunits, tracername
 use buildings, only: doshadows, doirgroundfromwalls, &
@@ -26,7 +26,7 @@ character(10) units
 integer i,j,k,nfields,nfields1,nsteplast,itr
 real(4) tmp(nx,ny)
 real cape(nx,ny), cin(nx,ny)
-real coef, coefa
+real coef, coefa, factor
 integer, external :: lenstr
 real, external :: heat_index, qsatw
 character(9) fileaction
@@ -36,12 +36,15 @@ if(docheck) return
 
 dopnetcdf = save2Dnetcdf
 
-nfields= 18
+nfields= 19
 if(docloud) then
     nfields = nfields+16
     if(save2Davg) nfields=nfields+1
 end if
-if(doprecip) nfields = nfields+6
+if(doprecip) then
+    nfields = nfields+7
+    if(snow2Dout) nfields = nfields+3
+end if
 if(dolongwave) then
     nfields = nfields+6
     if(save2Dradac) nfields = nfields+3
@@ -69,7 +72,7 @@ if(doterrain.and.dobuildings.and..not.(doAC.and.doHEAT)) nfields=nfields+1
 if(doterrain.and.dobuildings.and.(doAC.or.doHEAT)) nfields=nfields+1
 if(doterrain.and.dobuildings.and.doshadows) nfields=nfields+3
 if(doterrain.and.dobuildings.and.doirgroundfromwalls) nfields=nfields+3
-if(donudge3D.or.doregion) nfields=nfields+5
+if(donudge3D.or.doregion) nfields=nfields+8
 !===================================================================
 
 nfields1=0
@@ -198,13 +201,53 @@ if(doprecip) then
   call compress2D(tmp,nx,ny,name,long_name,units, &
                                .true.,dompi,rank,nsubdomains)
 
+  if(snow2Dout) then
+
+    nfields1=nfields1+1
+    do j=1,ny
+     do i=1,nx
+       tmp(i,j)=precs_xy(i,j)/dtp*86400.
+     end do
+    end do
+   name='Precs'
+   long_name='Surface LWE Snow Rate'
+   units='mm/day'
+   call compress2D(tmp,nx,ny,name,long_name,units, &
+                                save2Dbin,dompi,rank,nsubdomains)
+    nfields1=nfields1+1
+    do j=1,ny
+     do i=1,nx
+       tmp(i,j)=precsa_xy(i,j)/dtpa*86400.
+     end do
+    end do
+   name='Precsa'
+   long_name='Surface LWE Snow Rate (aver)'
+   units='mm/day'
+   call compress2D(tmp,nx,ny,name,long_name,units, &
+                                save2Dbin,dompi,rank,nsubdomains)
+ 
+    nfields1=nfields1+1
+    do j=1,ny
+     do i=1,nx
+       precsac_xy(i,j) = precsac_xy(i,j)+precsa_xy(i,j)
+       tmp(i,j)=precsac_xy(i,j)
+     end do
+    end do
+   name='Precsac'
+   long_name='Surface Accum iLWE Snow'
+   units='mm'
+   call compress2D(tmp,nx,ny,name,long_name,units, &
+                                .true.,dompi,rank,nsubdomains)
+
+  end if ! snow2Dout
 end if
 
 if(doterrain) then
   nfields1=nfields1+1
   do j=1,ny
     do i=1,nx
-      tmp(i,j)=elevationg(i,j)
+      tmp(i,j)=elevation(i,j)
+!      tmp(i,j)=elevationg(i,j)
     end do
   end do
   name='ZSFC'
@@ -1068,6 +1111,19 @@ if(doprecip) then
   units='kg/m2'
   call compress2D(tmp,nx,ny,name,long_name,units, &
                                .true.,dompi,rank,nsubdomains)
+   nfields1=nfields1+1
+   do j=1,ny
+     do i=1,nx
+       tmp(i,j)=ZdBZ_xy(i,j)
+     end do
+   end do
+  name='ZdBZ'
+  long_name='Composite Radar Reflectivity (inst)'
+  units='dBZ'
+  call compress2D(tmp,nx,ny,name,long_name,units, &
+                               .true.,dompi,rank,nsubdomains)
+
+
 end if
 
 if(docloud) then
@@ -1217,6 +1273,42 @@ if(donudge3D.or.doregion) then
   call compress2D(tmp,nx,ny,name,long_name,units, &
                                save2Dbin,dompi,rank,nsubdomains)
 
+   nfields1=nfields1+1
+   do j=1,ny
+     do i=1,nx
+       tmp(i,j)=tau_nudge3Du(i,j)
+     end do
+   end do
+  name='TAU_3DU'
+  long_name='Nudging coef'
+  units='1/s'
+  call compress2D(tmp,nx,ny,name,long_name,units, &
+                               save2Dbin,dompi,rank,nsubdomains) 
+
+   nfields1=nfields1+1
+   do j=1,ny
+     do i=1,nx
+       tmp(i,j)=tau_nudge3Dv(i,j)
+     end do
+   end do
+  name='TAU_3DV'
+  long_name='Nudging coef'
+  units='1/s'
+  call compress2D(tmp,nx,ny,name,long_name,units, &
+                               save2Dbin,dompi,rank,nsubdomains)
+
+   nfields1=nfields1+1
+   do j=1,ny
+     do i=1,nx
+       tmp(i,j)=tau_nudge3D(i,j)
+     end do
+   end do
+  name='TAU_3D'
+  long_name='Nudging coef'
+  units='1/s'
+  call compress2D(tmp,nx,ny,name,long_name,units, &
+                               save2Dbin,dompi,rank,nsubdomains)
+
 end if
 
    nfields1=nfields1+1
@@ -1340,6 +1432,19 @@ end if
   name='W500'
   long_name='W at 500 mb'
   units='m/s'
+  call compress2D(tmp,nx,ny,name,long_name,units, &
+                               save2Dbin,dompi,rank,nsubdomains)
+
+   nfields1=nfields1+1
+   factor = 1./ggr
+   do j=1,ny
+     do i=1,nx
+       tmp(i,j)=phi500_xy(i,j)*coef*factor + z(k500)
+     end do
+   end do
+  name='PHI500'
+  long_name='Geopotential 500 mb'
+  units='m'
   call compress2D(tmp,nx,ny,name,long_name,units, &
                                save2Dbin,dompi,rank,nsubdomains)
 

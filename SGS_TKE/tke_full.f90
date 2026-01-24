@@ -15,11 +15,12 @@ real a_prod_bu_below(nx,ny), a_prod_bu_above(nx,ny)
 real grd,betdz,Ck,Ce,Ces,Ce1,Ce2,smix,Pr,Cee,Cs,smixmo
 real buoy_sgs,ratio,a_prod_sh,a_prod_bu,a_diss
 real lstarn, lstarp, bbb, omn, omp, sumxy
-real coef(ny),qsatt,dqsat
+real coef(ny),qsatt,dqsat,icp
 integer i,j,k,kc,kb
 
 real tabs_interface, qp_interface, qtot_interface, qsat_check, qctot
 real, external :: qsatw,qsati,dtqsatw,dtqsati
+real, allocatable :: dtdiss(:,:,:) ! dissipative heating if doaddTKEdiss=.true. - MK 2025
 
 
 call t_startf('tke_full')
@@ -31,6 +32,8 @@ Ce=Ck**3/Cs**4
 Ces=Ce !/0.7*3.0	
 Pr=1.0 
 
+icp = 1./cp
+
 if(RUN3D) then
   call shear_prod3D(def2)
 else
@@ -40,6 +43,12 @@ endif
 do j = 1,ny
     coef(j) = min(delta_max,dx*mu(j))*min(delta_max,dy*ady(j))
 end do
+
+if(doaddTKEdiss) then
+   allocate(dtdiss(nx,ny,nzm))
+   dtdiss(:,:,:) = 0.
+   tdiss(:) = 0.
+end if
 
 if((nstep.eq.1).AND.(icycle.eq.1)) then
   !bloss(2016-05-09): At start of simulation, make sure that subgrid TKE
@@ -265,7 +274,15 @@ do k = 1,nzm
          Ce2=Ce/0.7*0.51
        end if
 
-       buoy_sgs = 0.5*( buoy_sgs_below(i,j) + buoy_sgs_above(i,j) )
+     ! make buoyancy production at the very first level above the surface only controlled 
+     ! by surface fluxes to avoid some weird cases when cold air over land is advected over 
+     ! warm water - a fix that should be addressed in the future - MK 2026
+       if(k.eq.k_terra(i,j)) then
+         buoy_sgs = buoy_sgs_below(i,j)
+       else
+         buoy_sgs = 0.5*( buoy_sgs_below(i,j) + buoy_sgs_above(i,j) )
+       end if
+       
 
        if(buoy_sgs.le.0.) then
          smix=grd
@@ -273,7 +290,7 @@ do k = 1,nzm
          smix=min(grd,max(0.1*grd, sqrt(0.76*tk(i,j,k)/Ck/sqrt(buoy_sgs+1.e-10))))
        end if
 !       smixmo = 0.4*(z(k)-zi(k_terra(i,j)))  ! added  behaviour near surface as mixing l = kappa*z
-!       smix = 1./(1./smix+1./smixmo)
+!       smix = sqrt(sqrt(1./(1./smix**4+1./smixmo**4)))! and then going seemlessly to smix MK 2026
 
        ratio=smix/grd
        Cee=Ce1+Ce2*ratio
@@ -284,19 +301,24 @@ do k = 1,nzm
          tke(i,j,k) = (tk(i,j,k)/(Ck*smix))**2
          a_prod_sh=(tk(i,j,k)+0.001)*def2(i,j,k)
          a_prod_bu = 0.5*( a_prod_bu_below(i,j) + a_prod_bu_above(i,j) )
-         a_diss=a_prod_sh+a_prod_bu
+         a_diss=min(0.1,a_prod_sh+a_prod_bu) ! cap dissipataon rate at 0.1 m2/s3
 
        else
 
          tke(i,j,k)=max(0.,tke(i,j,k))
          a_prod_sh=(tk(i,j,k)+0.001)*def2(i,j,k)
          a_prod_bu = 0.5*( a_prod_bu_below(i,j) + a_prod_bu_above(i,j) )
-         a_diss=min(tke(i,j,k)/(4.*dt),Cee/smix*tke(i,j,k)**1.5) ! cap the diss rate (useful for large time steps
+         a_diss=min(0.1,tke(i,j,k)/(4.*dt),Cee/smix*tke(i,j,k)**1.5) ! cap the diss rate (useful for large time steps
          tke(i,j,k)=max(0.,tke(i,j,k)+dtn*(max(0.,a_prod_sh+a_prod_bu)-a_diss))
          tk(i,j,k)=Ck*smix*sqrt(tke(i,j,k))
 
        end if
-	
+
+       if(doaddTKEdiss) then
+          dtdiss(i,j,k) = dtn*icp*a_diss
+          tdiss(k) = tdiss(k) + dtdiss(i,j,k)
+       end if
+
        tkh(i,j,k)= Pr * tk(i,j,k)
 
        tkelediss(k) = tkelediss(k) - a_prod_sh
@@ -321,6 +343,8 @@ do k = 1,nzm
   tkelediss(k) = tkelediss(k)/(sumxy+1.e-5)
  
 end do ! k
+
+if(doaddTKEdiss) t(1:nx,1:ny,1:nzm) = t(1:nx,1:ny,1:nzm) + dtdiss(1:nx,1:ny,1:nzm)
 
 call t_stopf('tke_full')
 

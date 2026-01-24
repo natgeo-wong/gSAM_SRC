@@ -5,7 +5,7 @@ module microphysics
 ! based on M2005 interface.
 
 use params, only: cp, rgas, rv, lcond, lsub, fac_cond, fac_sub, ggr, &
-     doprecip, docloud, salt_factor, tabs_s
+     doprecip, docloud, salt_factor, tabs_s, dosubgridcloudfraction
 
 use grid, only: nx,ny,nzm,nz, &  !grid dimensions; nzm = nz-1 # of scalar lvls
      dimx1_s,dimx2_s,dimy1_s,dimy2_s, & ! actual scalar-array dimensions in x,y
@@ -13,7 +13,8 @@ use grid, only: nx,ny,nzm,nz, &  !grid dimensions; nzm = nz-1 # of scalar lvls
      dostatis, masterproc, doSAMconditionals, dosatupdnconditionals, &
      case, caseid, rank, nrestart, dompi, nsubdomains, &
      compute_reffc, compute_reffi, &
-     save2Dbin, save2Davg, nsave2D
+     save2Dbin, save2Davg, nsave2D, &
+     dx, mu
 
 use vars, only: rho, w, t, tabs, qv, qcl, qci, qpl, qpi, qpg, cld, &
      gamaz, prectot, precsfc, precsfcsnow, precflux, qpfall, tlat, prec_xy, preca_xy, &
@@ -21,7 +22,8 @@ use vars, only: rho, w, t, tabs, qv, qcl, qci, qpl, qpi, qpg, cld, &
      sstxy, t00, rhow, &
      condavg_mask, ncondavg, condavgname, condavglongname, &
      nstep,nprint, nstatis, icycle, total_water_prec, precinst, &
-     nrainy, ncmn, nrmn
+     nrainy, ncmn, nrmn, &
+     eis, k700
 
 use hbuffer, only: hbuf_put     
 
@@ -137,7 +139,16 @@ subroutine micro_setparm()
       Nc0,            &     ! initial/specified cloud droplet number conc (#/cm3)
       fixed_mu_r, fixed_mu_i, fixed_mu_g, & ! gamma exponents for rain, cloud ice, graupel.
       dofix_mu_c, fixed_mu_c, & ! option to specify pgam (exponent of cloud water's gamma distn)
+      doeiscld, & ! option for fractional cloudiness of low cloud in radiation
       BrownEtAl2017_pnr_sml_fix, & !option to use backported fix for rain number from melting snow (default=true)
+      snow_fall_a, & ! option to change default fall speed relationship
+      snow_fall_b, & !   Changing snow_fall_* will require rebuiling lookup tables,
+      snow_fall_fv, &!   adding ~1 minute to first simulation when optimization used
+      clice_fall_a, &! option to change cloud ice fall speed relationship
+      clice_fall_b, &!   Suggested options for snow/clice in MICRO_THOM/micro_params.f90
+      snow_fall_a_fudge, clice_fall_a_fudge, & ! scaling factors for these fallspeed relationships
+      do_preserve_cloud_ice, & ! Changes to weaken/remove processes that deplete cloud ice completely
+      D0i_iau, & ! option to increase cloud ice autoconversion threshold from 20.e-6 m
       doFieldEtAl2007Snow, & ! option to use Field et al (2007) snow moment relationships instead of the default Field et al (2005).  Default = false
       TropicalSnow, &        ! in the 2007 snow parameterization, choose between tropical and mid-latitude snow size distributions.  Default = true
       douse_reffc, &        ! use computed effective radius in radiation computation
@@ -190,6 +201,8 @@ subroutine micro_setparm()
       write(55,*) ' '
       close(unit=55)
    end if
+
+  dosubgridcloudfraction = doeiscld
 
    ! set up process rate outputs
    if(do_output_process_rates) then
@@ -339,6 +352,8 @@ subroutine micro_setparm()
      CloudLiquidMassMixingRatio = 0.
      CloudIceMassMixingRatio = 0.
      SnowMassMixingRatio = 0.
+
+     precice_xy = 0.
 
   end if
 
@@ -516,8 +531,8 @@ subroutine micro_init()
              re_qc0, re_qi0, re_qs0, dge_qi0, dge_qs0, 1,nzm)
         do k = 1,nzm
           ! convert to units of microns
-          CloudLiquidMassMixingRatio(:,:,k) = micro_field(:,:,k,iqcl)
-          reffc(:,:,k) = MAX( 2.51, MIN( 50., 1.e6*re_qc0(k) ) )
+          CloudLiquidMassMixingRatio(1:nx,1:ny,k) = micro_field(1:nx,1:ny,k,iqcl)
+          if(qc0(k).gt.0.) reffc(1:nx,1:ny,k) = MAX( 2.51, MIN( 50., 1.e6*re_qc0(k) ) )
         end do
       end if
 
@@ -989,8 +1004,8 @@ end subroutine micro_proc
 
 subroutine micro_diagnose()
 
-integer :: n, k
-real :: tmp(nzm,nmicro_fields)
+integer :: n, k, j, i
+real :: tmp(nzm,nmicro_fields), omc, cld_min
 
 qv(1:nx,1:ny,1:nzm) = micro_field(1:nx,1:ny,1:nzm,iqv) ! water vapor
 qcl(1:nx,1:ny,1:nzm) = micro_field(1:nx,1:ny,1:nzm,iqcl) ! cloud liquid water
@@ -1018,11 +1033,35 @@ if(dompi) then
   mk0 = tmp/real(nsubdomains)
 end if
 
-where(qcl(1:nx,1:ny,1:nzm)+qci(1:nx,1:ny,1:nzm).gt.0)
-  cld(1:nx,1:ny,1:nzm) = 1.
-elsewhere
-  cld(1:nx,1:ny,1:nzm) = 0.
-end where
+if(TRIM(rad_scheme_name()).eq."cam") then
+   where(qcl(1:nx,1:ny,1:nzm)+qci(1:nx,1:ny,1:nzm).gt.0)
+      cld(1:nx,1:ny,1:nzm) = 1.
+   elsewhere
+      cld(1:nx,1:ny,1:nzm) = 0.
+   end where
+else ! RRTM -- Snow is radiatively active
+   where(qcl(1:nx,1:ny,1:nzm) &
+        + CloudIceMassMixingRatio(1:nx,1:ny,1:nzm) &
+        + SnowMassMixingRatio(1:nx,1:ny,1:nzm).gt.0)
+      cld(1:nx,1:ny,1:nzm) = 1.
+   elsewhere
+      cld(1:nx,1:ny,1:nzm) = 0.
+   end where
+end if
+
+if(doeiscld) then
+ do k=1,k700
+   do j=1,ny
+    cld_min = min(1.,max(0.15,500./(dx*mu(j))))
+    do i=1,nx
+       if(cld(i,j,k).gt.0.5) then
+          omc = max(0.,min(1.,(eis(i,j)-1.)*0.2))
+          cld(i,j,k) = (1.-omc)*cld_min + omc
+       end if
+    end do
+   end do
+ end do 
+end if
 
 end subroutine micro_diagnose
 

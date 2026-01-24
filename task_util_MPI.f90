@@ -1,9 +1,9 @@
 
 	subroutine task_start(rank,numtasks)
+        use mpi
         use mpi_stuff, only: comm, docommsplit
         use grid, only : nsubdomains
         implicit none
-	include 'mpif.h'	
 	integer rank,numtasks,rc,ierr
         integer color
 	call MPI_INIT(ierr)
@@ -46,8 +46,9 @@
 !----------------------------------------------------------------------
 	
 	subroutine task_abort()
+        use mpi
         use mpi_stuff, only: dompi, comm	
-	include 'mpif.h'	
+        implicit none
 	integer ierr, rc
         if(dompi) then
          call MPI_ABORT(comm,ierr,rc) 
@@ -58,8 +59,9 @@
 !----------------------------------------------------------------------
 	
         subroutine task_abort_msg(msg)
+        use mpi
         use mpi_stuff, only : rank, dompi, comm        
-        include 'mpif.h'
+        implicit none
         character*(*) msg
         integer ierr, rc
         print*,rank,' exitted with msg:',msg
@@ -72,16 +74,15 @@
 
 !----------------------------------------------------------------------
 	subroutine task_stop()
+        use mpi
         use grid, only: dompi,nstep,nstop,nelapse
         implicit none	
-	include 'mpif.h'	
 	integer ierr
 
 	if(dompi) then
           call MPI_FINALIZE(ierr)	  
-        else
-          stop
 	endif
+        stop
 
 !	if(nstep.ge.nstop) then
 !          call exit(9) ! avoid resubmission when finished
@@ -95,10 +96,10 @@
 !----------------------------------------------------------------------
 
         subroutine task_barrier()
+        use mpi
         use grid, only: dompi
         use mpi_stuff, only : comm
         implicit none
-        include 'mpif.h'
         integer ierr
 
         if(dompi) then
@@ -111,10 +112,10 @@
 !----------------------------------------------------------------------
 
         subroutine task_barrier_all()
+        use mpi
         use grid, only: dompi
         use mpi_stuff, only : comm
         implicit none
-	include 'mpif.h'	
 	integer ierr
         
 	if(dompi) then
@@ -127,19 +128,21 @@
 !----------------------------------------------------------------------
 
         subroutine task_bcast_real(rank_from,buffer,length)
+        use mpi
         use mpi_stuff, only : comm
         implicit none
-        include 'mpif.h'
 
         integer rank_from       ! broadcasting task's rank
         real    buffer(*)          ! buffer of data
         integer length          ! buffers' length
-        integer ierr, real_size
+        integer ierr
+        integer :: real_size
+        real(4) tmp
 
-        if(sizeof(buffer(1)).eq.4) then
-         real_size=MPI_REAL
+        if(sizeof(buffer(1)).eq.sizeof(tmp)) then
+         real_size = MPI_REAL
         else
-         real_size=MPI_REAL8
+         real_size = MPI_REAL8
         end if
 
         call MPI_BCAST(buffer,length,real_size,rank_from,comm,ierr)
@@ -151,9 +154,9 @@
 !----------------------------------------------------------------------
 
         subroutine task_bcast_float4(rank_from,buffer,length)
+        use mpi
         use mpi_stuff, only : comm
         implicit none
-        include 'mpif.h'
 
         integer rank_from       ! broadcasting task's rank
         real(4) buffer(*)          ! buffer of data
@@ -169,9 +172,9 @@
 !----------------------------------------------------------------------
 
         subroutine task_bcast_real8(rank_from,buffer,length)
+        use mpi
         use mpi_stuff, only : comm
         implicit none
-        include 'mpif.h'
 
         integer rank_from       ! broadcasting task's rank
         real(8) buffer(*)          ! buffer of data
@@ -186,9 +189,9 @@
 !----------------------------------------------------------------------
 
         subroutine task_bcast_integer(rank_from,buffer,length)
+        use mpi
         use mpi_stuff, only : comm
         implicit none
-        include 'mpif.h'
 
         integer rank_from       ! broadcasting task's rank
         integer buffer(*)          ! buffer of data
@@ -204,17 +207,19 @@
 !----------------------------------------------------------------------
 
 	subroutine task_bsend_float(rank_to,buffer,length,tag)
+        use mpi
         use mpi_stuff, only : comm
 	implicit none
-	include 'mpif.h'	
 	
 	integer rank_to		! receiving task's rank
 	real buffer(*)		! buffer of data
 	integer length		! buffers' length
 	integer tag		! tag of the message
-	integer ierr, real_size
+	integer ierr
+        integer :: real_size
+        real(4) tmp
 
-        if(sizeof(buffer(1)).eq.4) then
+        if(sizeof(buffer(1)).eq.sizeof(tmp)) then
          real_size=MPI_REAL
         else
          real_size=MPI_REAL8
@@ -227,9 +232,9 @@
 !----------------------------------------------------------------------
 
 	subroutine task_bsend_float4(rank_to,buffer,length,tag)
+        use mpi
         use mpi_stuff, only : comm
 	implicit none
-	include 'mpif.h'	
 	
 	integer rank_to		! receiving task's rank
 	real(4) buffer(*)		! buffer of data
@@ -245,9 +250,9 @@
 !----------------------------------------------------------------------
 
         subroutine task_bsend_float8(rank_to,buffer,length,tag)
+        use mpi
         use mpi_stuff, only : comm
         implicit none
-        include 'mpif.h'
 
         integer rank_to         ! receiving task's rank
         real(8) buffer(*)               ! buffer of data
@@ -264,9 +269,9 @@
 !----------------------------------------------------------------------
 
         subroutine task_bsend_character(rank_to,buffer,length,tag)
+        use mpi
         use mpi_stuff, only : comm
         implicit none
-        include 'mpif.h'
 
         integer rank_to         ! receiving task's rank
         character*1 buffer(*)   ! buffer of data
@@ -281,9 +286,9 @@
 !----------------------------------------------------------------------
 
         subroutine task_gather_character(buffer_out,buffer_in,length)
+        use mpi
         use mpi_stuff, only : comm
         implicit none
-        include 'mpif.h'
 
         character*1 buffer_out(*)   ! buffer of data
         character*1 buffer_in(*)   ! buffer of data (receiver only, that is rank=0)
@@ -298,10 +303,10 @@
 !----------------------------------------------------------------------
 
         subroutine task_gatherv_character(buffer_out,buffer_in,length)
+        use mpi
         use mpi_stuff, only : comm
         use grid, only: nsubdomains
         implicit none
-        include 'mpif.h'
 
         character*1 buffer_out(*)   ! buffer of data
         character*1 buffer_in(*)   ! buffer of data (receiver only, that is rank=0)
@@ -323,9 +328,9 @@
 !----------------------------------------------------------------------
 
         subroutine task_gather_float4(buffer_out,buffer_in,length)
+        use mpi
         use mpi_stuff, only : comm
         implicit none
-        include 'mpif.h'
 
         real(4) buffer_out(*)   ! buffer of data
         real(4) buffer_in(*)   ! buffer of data (receiver only, that is rank=0)
@@ -340,23 +345,25 @@
 !----------------------------------------------------------------------
 
         subroutine task_gatherv_float(buffer_out,buffer_in,length)
+        use mpi
         use mpi_stuff, only : comm
         use grid, only: nsubdomains
         implicit none
-        include 'mpif.h'
 
         real buffer_out(*)   ! buffer of data
         real buffer_in(*)   ! buffer of data (receiver only, that is rank=0)
         integer length          ! buffers' length
         integer ierr
         integer :: rcounts(nsubdomains), displs(nsubdomains)
-        integer i, real_size,real_size1
-        if(sizeof(buffer_out(1)).eq.4) then
+        integer i
+        integer :: real_size, real_size1
+        real(4) tmp
+        if(sizeof(buffer_out(1)).eq.sizeof(tmp)) then
          real_size=MPI_REAL
         else
          real_size=MPI_REAL8
         end if
-        if(sizeof(buffer_in(1)).eq.4) then
+        if(sizeof(buffer_in(1)).eq.sizeof(tmp)) then
          real_size1=MPI_REAL
         else
          real_size1=MPI_REAL8
@@ -375,10 +382,10 @@
 !----------------------------------------------------------------------
 
         subroutine task_gatherv_float4(buffer_out,buffer_in,length)
+        use mpi
         use mpi_stuff, only : comm
         use grid, only: nsubdomains
         implicit none
-        include 'mpif.h'
 
         real(4) buffer_out(*)   ! buffer of data
         real(4) buffer_in(*)   ! buffer of data (receiver only, that is rank=0)
@@ -399,26 +406,27 @@
 !----------------------------------------------------------------------
 
         subroutine task_allgatherv_float(buffer_in,buffer_out,nx,ny,nsubsx,nsubsy)
+        use mpi
         use mpi_stuff, only : comm
         implicit none
-        include 'mpif.h'
 
         real,intent(out):: buffer_out(nx*nsubsx,ny*nsubsy)  
         real,intent(in):: buffer_in(*)   ! buffer of data 
         integer,intent(in)::  nx, ny, nsubsx, nsubsy
         integer length          ! buffers' length
         integer ierr
-        integer real_size,real_size1
+        integer :: real_size, real_size1
         integer i,j,m,it,jt
         integer :: rcounts(nsubsx*nsubsy), displs(nsubsx*nsubsy)
         real(4), allocatable :: tmp(:)
+        real(4) ttt
         length = nx*ny
-        if(sizeof(buffer_out(1,1)).eq.4) then
+        if(sizeof(buffer_out(1,1)).eq.sizeof(ttt)) then
          real_size=MPI_REAL
         else
          real_size=MPI_REAL8
         end if
-        if(sizeof(buffer_in(1)).eq.4) then
+        if(sizeof(buffer_in(1)).eq.sizeof(ttt)) then
          real_size1=MPI_REAL
         else
          real_size1=MPI_REAL8
@@ -450,18 +458,19 @@
 !----------------------------------------------------------------------
 
         subroutine task_scatterv_float(buffer_out,buffer_in,length)
+        use mpi
         use mpi_stuff, only : comm
         use grid, only: nsubdomains
         implicit none
-        include 'mpif.h'
         real buffer_out(*)   ! buffer of data (sender only, that is rank=0)
         real buffer_in(*)   ! buffer of data (local data)
         integer length          ! buffers' length
         integer ierr
         integer i
-        integer :: rcounts(nsubdomains), displs(nsubdomains)
-        integer real_size,real_size1
-        if(sizeof(buffer_out(1)).eq.4) then
+        integer :: rcounts, displs(nsubdomains)
+        integer :: real_size, real_size1
+        real(4) tmp
+        if(sizeof(buffer_out(1)).eq.sizeof(tmp)) then
          real_size=MPI_REAL
         else
          real_size=MPI_REAL8
@@ -471,8 +480,8 @@
         else
          real_size1=MPI_REAL8
         end if
+        rcounts = length
         do i=1,nsubdomains
-          rcounts(i) = length
           displs(i) = length*(i-1)
         end do
 
@@ -486,9 +495,9 @@
 !----------------------------------------------------------------------
 
         subroutine task_gather_integer(buffer_out,buffer_in,length)
+        use mpi
         use mpi_stuff, only : comm
         implicit none
-        include 'mpif.h'
 
         integer buffer_out(*)   ! buffer of data
         integer buffer_in(*)   ! buffer of data (receiver only, that is rank=0)
@@ -503,10 +512,10 @@
 !----------------------------------------------------------------------
 
         subroutine task_gatherv_integer(buffer_out,buffer_in,length)
+        use mpi
         use mpi_stuff, only : comm
         use grid, only: nsubdomains
         implicit none
-        include 'mpif.h'
 
         integer buffer_out(*)   ! buffer of data
         integer buffer_in(*)   ! buffer of data (receiver only, that is rank=0)
@@ -528,10 +537,10 @@
 !----------------------------------------------------------------------
 
         subroutine task_gatherv_integer2(buffer_out,buffer_in,length)
+        use mpi
         use mpi_stuff, only : comm
         use grid, only: nsubdomains
         implicit none
-        include 'mpif.h'
 
         integer(2) buffer_out(*)   ! buffer of data
         integer(2) buffer_in(*)   ! buffer of data (receiver only, that is rank=0)
@@ -552,9 +561,9 @@
 
 !----------------------------------------------------------------------
         subroutine task_allgatherv_integer(buffer_in,buffer_out,nx,ny,nsubsx,nsubsy)
+        use mpi
         use mpi_stuff, only : comm
         implicit none
-        include 'mpif.h'
 
         integer,intent(out):: buffer_out(nx*nsubsx,ny*nsubsy)
         integer,intent(in):: buffer_in(*)   ! buffer of data 
@@ -590,9 +599,9 @@
         end
 !----------------------------------------------------------------------
         subroutine task_allgatherv_integer2(buffer_in,buffer_out,nx,ny,nsubsx,nsubsy)
+        use mpi
         use mpi_stuff, only : comm
         implicit none
-        include 'mpif.h'
 
         integer(2),intent(out):: buffer_out(nx*nsubsx,ny*nsubsy)
         integer(2),intent(in):: buffer_in(*)   ! buffer of data
@@ -630,18 +639,20 @@
 !----------------------------------------------------------------------
 
 	subroutine task_send_float(rank_to,buffer,length,tag,request)
+        use mpi
         use mpi_stuff, only : comm
 	implicit none
-	include 'mpif.h'	
 	
 	integer rank_to		! receiving task's rank
 	real buffer(*)		! buffer of data
 	integer length		! buffers' length
 	integer tag		! tag of the message
 	integer request		! request id
-	integer ierr, real_size
+	integer ierr
+        integer :: real_size
+        real(4) tmp
 
-        if(sizeof(buffer(1)).eq.4) then
+        if(sizeof(buffer(1)).eq.sizeof(tmp)) then
          real_size=MPI_REAL
         else
          real_size=MPI_REAL8
@@ -655,16 +666,17 @@
 !----------------------------------------------------------------------
 
         subroutine task_send_float4(rank_to,buffer,length,tag,request)
+        use mpi
         use mpi_stuff, only : comm
         implicit none
-        include 'mpif.h'
 
         integer rank_to         ! receiving task's rank
         real(4) buffer(*)          ! buffer of data
         integer length          ! buffers' length
         integer tag             ! tag of the message
         integer request         ! request id
-        integer ierr, real_size
+        integer ierr
+        integer :: real_size
 
         call MPI_ISEND(buffer,length,MPI_REAL,rank_to,tag,comm,request,ierr)
 
@@ -675,16 +687,17 @@
 !----------------------------------------------------------------------
 
         subroutine task_send_float8(rank_to,buffer,length,tag,request)
+        use mpi
         use mpi_stuff, only : comm
         implicit none
-        include 'mpif.h'
 
         integer rank_to         ! receiving task's rank
         real(8) buffer(*)          ! buffer of data
         integer length          ! buffers' length
         integer tag             ! tag of the message
         integer request         ! request id
-        integer ierr, real_size
+        integer ierr
+        integer :: real_size
 
         call MPI_ISEND(buffer,length,MPI_REAL8,rank_to,tag,comm,request,ierr)
 
@@ -695,9 +708,9 @@
 !----------------------------------------------------------------------
 
 	subroutine task_send_integer(rank_to,buffer,length,tag,request)
+        use mpi
         use mpi_stuff, only : comm
 	implicit none
-	include 'mpif.h'	
 	
 	integer rank_to		! receiving task's rank
 	integer buffer(*)	! buffer of data
@@ -715,9 +728,9 @@
 !----------------------------------------------------------------------
 
         subroutine task_send_integer2(rank_to,buffer,length,tag,request)
+        use mpi
         use mpi_stuff, only : comm
         implicit none
-        include 'mpif.h'
 
         integer rank_to         ! receiving task's rank
         integer(2) buffer(*)       ! buffer of data
@@ -735,9 +748,9 @@
 !----------------------------------------------------------------------
 
 	subroutine task_send_character(rank_to,buffer,length,tag,request)
+        use mpi
         use mpi_stuff, only : comm
 	implicit none
-	include 'mpif.h'	
 	
 	integer rank_to		! receiving task's rank
 	character*1 buffer(*)	! buffer of data
@@ -755,17 +768,19 @@
 !----------------------------------------------------------------------
 
         subroutine task_breceive_float(buffer,length,rank,tag)
+        use mpi
         use mpi_stuff, only : comm
 	implicit none
-	include 'mpif.h'	
 	
 	real buffer(*)		! buffer of data
 	integer length		! buffers' length
 	integer status(MPI_STATUS_SIZE)
 	integer rank, tag
-	integer ierr, real_size
+	integer ierr
+        integer :: real_size
+        real(4) tmp
 
-        if(sizeof(buffer(1)).eq.4) then
+        if(sizeof(buffer(1)).eq.sizeof(tmp)) then
          real_size=MPI_REAL
         else
          real_size=MPI_REAL8
@@ -780,9 +795,9 @@
 !----------------------------------------------------------------------
 
         subroutine task_breceive_float4(buffer,length,rank,tag)
+        use mpi
         use mpi_stuff, only : comm
         implicit none
-        include 'mpif.h'
 
         real(4) buffer(*)          ! buffer of data
         integer length          ! buffers' length
@@ -800,9 +815,9 @@
 !----------------------------------------------------------------------
 
         subroutine task_breceive_float8(buffer,length,rank,tag)
+        use mpi
         use mpi_stuff, only : comm
         implicit none
-        include 'mpif.h'
 
         real(8) buffer(*)          ! buffer of data
         integer length          ! buffers' length
@@ -820,9 +835,9 @@
 !----------------------------------------------------------------------
 
         subroutine task_breceive_character(buffer,length,rank,tag)
+        use mpi
         use mpi_stuff, only : comm
         implicit none
-        include 'mpif.h'
 
         character*1 buffer(*)          ! buffer of data
         integer length          ! buffers' length
@@ -840,16 +855,18 @@
 !----------------------------------------------------------------------
 
         subroutine task_receive_float(buffer,length,request)
+        use mpi
         use mpi_stuff, only : comm
 	implicit none
-	include 'mpif.h'	
 	
 	real buffer(*)		! buffer of data
 	integer length		! buffers' length
 	integer request
-	integer ierr, real_size
+	integer ierr
+        integer :: real_size
+        real(4) tmp
 
-        if(sizeof(buffer(1)).eq.4) then
+        if(sizeof(buffer(1)).eq.sizeof(tmp)) then
          real_size=MPI_REAL
         else
          real_size=MPI_REAL8
@@ -864,9 +881,9 @@
 !----------------------------------------------------------------------
 
         subroutine task_receive_float4(buffer,length,request)
+        use mpi
         use mpi_stuff, only : comm
 	implicit none
-	include 'mpif.h'	
 	
 	real(4) buffer(*)		! buffer of data
 	integer length		! buffers' length
@@ -882,9 +899,9 @@
 !----------------------------------------------------------------------
 
         subroutine task_receive_float8(buffer,length,request)
+        use mpi
         use mpi_stuff, only : comm
         implicit none
-        include 'mpif.h'
 
         real(8) buffer(*)               ! buffer of data
         integer length          ! buffers' length
@@ -900,9 +917,9 @@
 !----------------------------------------------------------------------
 
         subroutine task_receive_integer(buffer,length,request)
+        use mpi
         use mpi_stuff, only : comm
 	implicit none
-	include 'mpif.h'	
 	
 	integer buffer(*)	! buffer of data
 	integer length		! buffers' length
@@ -918,9 +935,9 @@
 !----------------------------------------------------------------------
 
         subroutine task_receive_integer2(buffer,length,request)
+        use mpi
         use mpi_stuff, only : comm
         implicit none
-        include 'mpif.h'
 
         integer(2) buffer(*)       ! buffer of data
         integer length          ! buffers' length
@@ -936,9 +953,9 @@
 !----------------------------------------------------------------------
 
         subroutine task_receive_character(buffer,length,request)
+        use mpi
         use mpi_stuff, only : comm
 	implicit none
-	include 'mpif.h'	
 	
 	character*1 buffer(*)	! buffer of data
 	integer length		! buffers' length
@@ -953,9 +970,9 @@
 
 !----------------------------------------------------------------------
         subroutine task_wait(request,rank,tag)
+        use mpi
         use mpi_stuff, only : comm
 	implicit none
-	include 'mpif.h'
 	integer status(MPI_STATUS_SIZE),request
 	integer rank, tag
 	integer ierr
@@ -969,10 +986,9 @@
 !----------------------------------------------------------------------
         
         subroutine task_waitall(count,reqs,ranks,tags)
-
+        use mpi
 	use grid, only: dompi
 	implicit none
-	include 'mpif.h'
  	integer count,reqs(count)
 	integer stats(MPI_STATUS_SIZE,1000),ranks(count),tags(count)
 	integer ierr, i
@@ -993,9 +1009,8 @@
 
 !----------------------------------------------------------------------
         subroutine task_test(request,flag,rank,tag)
-
+        use mpi
 	implicit none
-	include 'mpif.h'
 	integer status(MPI_STATUS_SIZE),request
 	integer rank, tag
 	logical flag
@@ -1012,16 +1027,18 @@
 !----------------------------------------------------------------------
 
         subroutine task_sum_real(buffer_in,buffer_out,length)
+        use mpi
         use mpi_stuff, only : comm
 	implicit none
-	include 'mpif.h'	
 	
 	real buffer_in(*)	! buffer of data
 	real buffer_out(*)	! buffer of data
 	integer length		! buffers' length
-	integer ierr, real_size
+	integer ierr
+        integer :: real_size
+        real(4) tmp
 
-        if(sizeof(buffer_in(1)).eq.4) then
+        if(sizeof(buffer_in(1)).eq.sizeof(tmp)) then
          real_size=MPI_REAL
         else
          real_size=MPI_REAL8
@@ -1036,9 +1053,9 @@
 !----------------------------------------------------------------------
 
         subroutine task_sum_real8(buffer_in,buffer_out,length)
+        use mpi
         use mpi_stuff, only : comm
 	implicit none
-	include 'mpif.h'	
 	
 	real(8) buffer_in(*)	! buffer of data
 	real(8) buffer_out(*)	! buffer of data
@@ -1053,9 +1070,9 @@
 !----------------------------------------------------------------------
 
         subroutine task_sum_integer(buffer_in,buffer_out,length)
+        use mpi
         use mpi_stuff, only : comm
 	implicit none
-	include 'mpif.h'	
 	
 	integer buffer_in(*)	! buffer of data
 	integer buffer_out(*)	! buffer of data
@@ -1070,9 +1087,9 @@
 
 !----------------------------------------------------------------------
         subroutine task_sum_integer1(int_in,int_out)
+        use mpi
         use mpi_stuff, only : comm
         implicit none
-        include 'mpif.h'
 
         integer int_in 
         integer int_out
@@ -1093,16 +1110,18 @@
 !----------------------------------------------------------------------
 
         subroutine task_max_real(buffer_in,buffer_out,length)
+        use mpi
         use mpi_stuff, only : comm
 	implicit none
-	include 'mpif.h'	
 	
 	real buffer_in(*)	! buffer of data
 	real buffer_out(*)	! buffer of data
 	integer length		! buffers' length
-	integer ierr, real_size
+	integer ierr
+        integer :: real_size
+        real(4) tmp
 
-        if(sizeof(buffer_in(1)).eq.4) then
+        if(sizeof(buffer_in(1)).eq.sizeof(tmp)) then
          real_size=MPI_REAL
         else
          real_size=MPI_REAL8
@@ -1116,9 +1135,9 @@
 !----------------------------------------------------------------------
 
         subroutine task_max_real4(buffer_in,buffer_out,length)
+        use mpi
         use mpi_stuff, only : comm
 	implicit none
-	include 'mpif.h'	
 	
 	real(4) buffer_in(*)	! buffer of data
 	real(4) buffer_out(*)	! buffer of data
@@ -1134,9 +1153,9 @@
 !----------------------------------------------------------------------
 
         subroutine task_max_real8(buffer_in,buffer_out,length)
+        use mpi
         use mpi_stuff, only : comm
         implicit none
-        include 'mpif.h'
 
         real(8) buffer_in(*)    ! buffer of data
         real(8) buffer_out(*)   ! buffer of data
@@ -1152,9 +1171,9 @@
 !----------------------------------------------------------------------
 
         subroutine task_max_integer(buffer_in,buffer_out,length)
+        use mpi
         use mpi_stuff, only : comm
 	implicit none
-	include 'mpif.h'	
 	
 	integer buffer_in(*)	! buffer of data
 	integer buffer_out(*)	! buffer of data
@@ -1170,16 +1189,18 @@
 !----------------------------------------------------------------------
 
         subroutine task_min_real(buffer_in,buffer_out,length)
+        use mpi
         use mpi_stuff, only : comm
 	implicit none
-	include 'mpif.h'	
 	
 	real buffer_in(*)	! buffer of data
 	real buffer_out(*)	! buffer of data
 	integer length		! buffers' length
-	integer ierr, real_size
+	integer ierr
+        integer :: real_size
+        real(4) tmp
 
-        if(sizeof(buffer_in(1)).eq.4) then
+        if(sizeof(buffer_in(1)).eq.sizeof(tmp)) then
          real_size=MPI_REAL
         else
          real_size=MPI_REAL8
@@ -1192,9 +1213,9 @@
 !----------------------------------------------------------------------
 
         subroutine task_min_real8(buffer_in,buffer_out,length)
+        use mpi
         use mpi_stuff, only : comm
         implicit none
-        include 'mpif.h'
 
         real(8) buffer_in(*)    ! buffer of data
         real(8) buffer_out(*)   ! buffer of data
@@ -1209,9 +1230,9 @@
 !----------------------------------------------------------------------
 
         subroutine task_min_real4(buffer_in,buffer_out,length)
+        use mpi
         use mpi_stuff, only : comm
 	implicit none
-	include 'mpif.h'	
 	
 	real(4) buffer_in(*)	! buffer of data
 	real(4) buffer_out(*)	! buffer of data
@@ -1225,9 +1246,9 @@
 !----------------------------------------------------------------------
 
         subroutine task_min_integer(buffer_in,buffer_out,length)
+        use mpi
         use mpi_stuff, only : comm
 	implicit none
-	include 'mpif.h'	
 	
 	integer buffer_in(*)	! buffer of data
 	integer buffer_out(*)	! buffer of data
@@ -1244,9 +1265,9 @@
 !----------------------------------------------------------------------
 
         subroutine task_bcast_fourdim_array_real(rank_from,array,n1,n2,n3,n4)
+        use mpi
         use mpi_stuff, only : comm
         implicit none
-        include 'mpif.h'
 
         integer, intent(in) :: rank_from          ! broadcasting task's rank
         real, intent(inout) :: array(n1,n2,n3,n4) ! array to be broadcast
@@ -1308,9 +1329,9 @@
 !----------------------------------------------------------------------
 
         subroutine task_bcast_fourdim_array_real8(rank_from,array,n1,n2,n3,n4)
+        use mpi
         use mpi_stuff, only : comm
         implicit none
-        include 'mpif.h'
 
         integer, intent(in) :: rank_from          ! broadcasting task's rank
         real(8), intent(inout) :: array(n1,n2,n3,n4) ! array to be broadcast
@@ -1372,9 +1393,9 @@
 !----------------------------------------------------------------------
 
         subroutine task_bcast_fivedim_array_real8(rank_from,array,n1,n2,n3,n4,n5)
+        use mpi
         use mpi_stuff, only : comm
         implicit none
-        include 'mpif.h'
 
         integer, intent(in) :: rank_from          ! broadcasting task's rank
         real(8), intent(inout) :: array(n1,n2,n3,n4,n5) ! array to be broadcast
@@ -1439,9 +1460,9 @@
 !----------------------------------------------------------------------
 
         subroutine task_bcast_sixdim_array_real8(rank_from,array,n1,n2,n3,n4,n5,n6)
+        use mpi
         use mpi_stuff, only : comm
         implicit none
-        include 'mpif.h'
 
         integer, intent(in) :: rank_from          ! broadcasting task's rank
         real(8), intent(inout) :: array(n1,n2,n3,n4,n5,n6) ! array to be broadcast

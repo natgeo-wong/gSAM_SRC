@@ -400,11 +400,12 @@ contains
     ! This would be the place to put a check for being out of bounds if we
     !   want to do that here.  Otherwise, we may rely on our extrapolation off
     !   the top edge of the table.
-    if (MINVAL( dge_ice(1:nUse) ) .lt. 5.0_r8 ) then
-      iloc = MINLOC(dge_ice(1:nUse))
-982   format('Warning in thompson_cloud_optics.f90: Dge_ice = ', F8.3, ' < 5 micron w/layer iwp = ', F12.6,' g/m2')
-      write(*,982) dge_ice(iloc), wp(iUse(iloc),jUse(iloc))
-    end if
+! Too mny of those sometimes - MK
+!    if (MINVAL( dge_ice(1:nUse) ) .lt. 5.0_r8 ) then
+!      iloc = MINLOC(dge_ice(1:nUse))
+!982   format('Warning in thompson_cloud_optics.f90: Dge_ice = ', F8.3, ' < 5 micron w/layer iwp = ', F12.6,' g/m2')
+!      write(*,982) dge_ice(iloc), wp(iUse(iloc),jUse(iloc))
+!    end if
 
     do i = 1,nUse
       !

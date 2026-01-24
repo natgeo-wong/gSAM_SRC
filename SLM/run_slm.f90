@@ -15,6 +15,7 @@ use slm_vars
 use soil_proc, only : soil_water, soil_temperature
 use vars, only: u10m_xy, v10m_xy, t2m_xy, q2m_xy, u10m, v10m, t2m, q2m, soilflux, dtfactor
 use params, only: donorestart
+use runoff, only: move_water
 
 
 IMPLICIT NONE
@@ -57,7 +58,7 @@ REAL , INTENT(INOUT), DIMENSION(nx,ny) :: ts  ! surface temperature
 !====================================================================================
 ! Local Variables
 !====================================================================================
-REAL (KIND=DBL) :: t_sfc, q_sfc,tmp, cp_vege_tot, coef
+REAL (KIND=DBL) :: t_sfc, q_sfc,cp_vege_tot, coef
 REAL (KIND=DBL) :: sdew
 INTEGER :: i,j,k
 integer iter,niter
@@ -156,7 +157,7 @@ IF(landmask(i,j).eq.1.or.seaicemask(i,j).eq.1) THEN ! not ocean
  ! canapy heat capacity: assume 0.001 m leaf thickness, basal area in sq.feet/acre=43560 m2/m2,
  ! 900 kg/m3 density of leaves and wood, 2800 J/kg/K specific heat capacity.
 !  cp_vege(i,j) = LAI(i,j)*0.001*900.*2800.
-  cp_vege(i,j) = (LAI(i,j)*0.001 + ztop(i,j)*BAI(i,j)/43560.)*900.*2800.
+  cp_vege(i,j) = (LAI(i,j)*leaf_thickness*0.001 + ztop(i,j)*BAI(i,j)/43560.)*900.*2800.
   cp_vege_tot = cp_vege(i,j) + mw(i,j)*1.e-3_DBL*cp_water
 
   
@@ -185,20 +186,20 @@ IF(landmask(i,j).eq.1.or.seaicemask(i,j).eq.1) THEN ! not ocean
      q_gr = qsatw(real(soilt(1,i,j)),pressf(i,j))
      sdew = 1.
    else
-     tmp = fh_calc(soilt(1,i,j),m_pot_sat(1,i,j), soilw(1,i,j), Bconst(1,i,j))
-     if(tmp.gt.0.99) then
+     fh = fh_calc(soilt(1,i,j),m_pot_sat(1,i,j), soilw(1,i,j), Bconst(1,i,j)) 
+     if(fh.gt.0.99) then
        sdew = 1.
      else
        sdew = 0.
      end if
-     q_gr = tmp*qsatw(real(soilt(1,i,j)),pressf(i,j))
+     q_gr = fh*qsatw(real(soilt(1,i,j)),pressf(i,j))
    end if
   else
     if(snow_mass(i,j).gt.0.) then
      q_gr = qsati(real(snowt(i,j)),pressf(i,j))
 !     q_gr = qsati(real(0.5*(snowt(i,j)+tr(i,j))),pressf(i,j))
     else
-     q_gr = qsati(real(soilt(1,i,j)),pressf(i,j))
+      q_gr = qsati(real(soilt(1,i,j)),pressf(i,j))
     end if
     sdew = 1.
   end if
@@ -438,12 +439,14 @@ end if
   end if
   if(icemask(i,j).eq.0.) then
     if(snow_mass(i,j).eq.0.and.soilt(1,i,j).ge.tfriz) then
-      q_gr = qsatw(real(soilt(1,i,j)),pressf(i,j))&
-            *fh_calc(soilt(1,i,j),m_pot_sat(1,i,j),soilw(1,i,j),Bconst(1,i,j))
+      fh = fh_calc(soilt(1,i,j),m_pot_sat(1,i,j),soilw(1,i,j),Bconst(1,i,j))
+      q_gr = fh * qsatw(real(soilt(1,i,j)),pressf(i,j))
     else
+      fh = 1.
       q_gr = qsati(real(snowt(i,j)),pressf(i,j))
     end if
   else
+    fh = 1.
     q_gr = qsati(real(soilt(1,i,j)),pressf(i,j))
   end if
   q_cas(i,j) = qr(i,j)*cond_vref &
@@ -508,6 +511,8 @@ END IF ! landmask.eq.1.ot.seaicemak.eq.1
 END DO
 END DO
  
+if(dorunoff) call move_water()
+
 s_precip_ref = s_precip_ref + precip_ref*dtfactor
 
 ! Save land variables to restart file

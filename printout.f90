@@ -205,6 +205,7 @@
         print*,'dotc=',dotc
         print*,'lhf_fudge=',lhf_fudge
         print*,'shf_fudge=',shf_fudge
+        print*,'tau_fudge=',tau_fudge
         if(dosurface) then
             if(LAND.or.ISLAND) then
                if(LAND)print*,'Surface type: LAND'
@@ -258,6 +259,10 @@
              call task_abort()
           endif
         endif
+        print*,'docap_snd_cu=',docap_snd_cu
+        print*,'cap_snd_cu=',cap_snd_cu
+        print*,'do_cap_wind=',do_cap_wind
+        print*,'cap_wind=',cap_wind
         print*,'ocean_type =',ocean_type
         print*,'Initial SST tabs_s = ',tabs_s
         print*,'SST sin-amplitude: delta_sst = ',delta_sst
@@ -323,11 +328,32 @@
         print*,'doseawater=',doseawater
         print*,'salt_factor =',salt_factor
 
-	if(donudging_uv) print*, 'donudging_uv:', donudging_uv
-	if(donudging_w) print*, 'donudging_w:', donudging_w
-	if(donudging_uv) print*,'tauls = ',tauls
-	if(donudging_tq) print*, 'donudging_tq:', donudging_tq
+        print*, 'nudge3Dstep_start:', nudge3Dstep_start
+        print*, 'nudge3Dstep_end:', nudge3Dstep_end
 
+        print*, 'donudging_uv:', donudging_uv
+        print*, 'donudging_w:', donudging_w
+        if(donudge3D.or.doregion) then
+         print*,'nudge3D_tau = ',nudge3D_tau
+        else
+         print*,'tauls = ',tauls
+        end if
+        print*, 'donudging_tq:', donudging_tq
+        print*, 'donudging_t:', donudging_t
+        print*, 'donudging_q:', donudging_q
+        print*,'nudging_uv_z1 = ', nudging_uv_z1
+        print*,'nudging_uv_z2 = ', nudging_uv_z2
+        print*,'nudging_t_z1 = ', nudging_t_z1
+        print*,'nudging_t_z2 = ', nudging_t_z2
+        print*,'nudging_q_z1 = ', nudging_q_z1
+        print*,'nudging_q_z2 = ', nudging_q_z2
+
+        print*,'dospectralnudging=',dospectralnudging
+        if(dospectralnudging) then
+         print*,'nx_spectral = ',nx_spectral
+         print*,'ny_spectral = ',ny_spectral
+         print*,'nstep_spectral = ',nstep_spectral
+        end if
 
         print*,'dotracers =',dotracers
         print*,'ntracers =',ntracers
@@ -364,6 +390,7 @@
         print*,'save2Davg = ',save2Davg
         print*,'save2Drada = ',save2Drada
         print*,'save2Dradac = ',save2Dradac
+        print*,'snow2Dout = ',snow2Dout
         print*,'dogzip2D = ',dogzip2D
         print*
         print*,'saveMnetcdf = ',saveMnetcdf

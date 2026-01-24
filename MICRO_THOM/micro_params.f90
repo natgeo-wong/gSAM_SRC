@@ -8,6 +8,46 @@ module micro_params
 
   real :: Nc0 = 100. ! initial/specified cloud droplet number concentration (#/cm3).
 
+  logical:: doeiscld = .false.    ! set shallow cloud fraction for radiation based on EIS
+
+!bloss(2025-03) start ==============
+  ! option to tune snow fallspeed relationship
+  !    v = a*D^b * exp(-fv*D), with units of v (m/s), D (m)
+  real :: snow_fall_a_fudge = 1. ! scaling factor
+  real :: snow_fall_a = 40. ! m/s
+  real :: snow_fall_b = 0.55 ! exponent
+  real :: snow_fall_fv = 195.
+  ! Suggested options: (with v for D=10, 100, 1000um)
+  ! THOM default: snow_fall_a = 40., snow_fall_b = 0.55, snow_fall_fv = 195., v = 0.07, 0.25, 0.74
+  ! M2005 default: snow_fall_a = 11.72, snow_fall_b = 0.41, snow_fall_fv = 0., v = 0.1, 0.27, 0.69
+  ! all data fit, Vasquez-Martin et al (2021, https://doi.org/10.5194/acp-21-7545-2021)
+  !   snow_fall_a = 1.63, snow_fall_b = 0.19, snow_fall_fv = 0., v = 0.18, 0.28, 0.44
+  
+  ! option to tune cloud ice fallspeed relationship
+  !    v = a*D^b, with units of v (m/s), D (m)
+  ! NOTE v = MIN(1.2, v), so large predicted fallspeeds will not be applied.
+  real :: clice_fall_a_fudge = 1. ! scaling factor
+  real :: clice_fall_a = 1847.5 ! m/s
+  real :: clice_fall_b = 1.0 ! exponent
+  ! Suggested options: (with v for D=10, 100, 1000um)
+  ! THOM default: clice_fall_a = 1847.5, clice_fall_b = 1.0, v = 0.02, 0.18, 1.85 m/s
+  ! M2005 default: clice_fall_a = 700., clice_fall_b = 1.0, v = 0.01, 0.07, 0.7 m/s
+  ! M2005 MK tune: clice_fall_a = 700., clice_fall_b = 0.865, v = 0.03, 0.24, 1.78 m/s
+  ! spherical ice fit, Vasquez-Martin et al (2021, https://doi.org/10.5194/acp-21-7545-2021)
+  !   clice_fall_a = 86617.76, clice_fall_b = 1.42, v = 0.01, 0.18, 4.76 m/s
+  
+  ! options to preserve cloud ice:
+  logical :: do_preserve_cloud_ice = .false.
+  real :: D0i_iau = 20.e-6 
+  !  When true, this does four things:
+  !  - disables cloud ice deposition being added to snow
+  !  - cloud-ice-to-snow autoconversion only happens when Sice > 1
+  !  - weakens the maximum allowed cloud ice sink in one time step to (qice/30 sec), and
+  !  - zeroes out cloud-ice-to-snow autoconversion for xDi<D0i_iau
+  !      and ramps up to the default value at xDi=2*D0i_iau.
+  !  - cloud-ice-to-snow autoconversion threshold, units m, default = 0.1*D0s = 20.e-6 m
+  !bloss(2025-03) end ==============
+
   ! option to allow the gamma exponent for rain, graupel and cloud ice to be specified.
   !   Note that mu=0 (the default) corresponds to an exponential distribution.
   real :: fixed_mu_r = 0.

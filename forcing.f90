@@ -347,6 +347,10 @@ if(dosfcforcing) then
       sst1obs = tabs_s  ! sst is not averaged over the sampling period
       lhobs = lhobs + fluxq0 * rhow(1)*lcond
       shobs = shobs + fluxt0 * rhow(1)*cp
+      tauobs = tauobs + tau0 
+      t2mobs = t2mobs + t2msfc(nn)+(t2msfc(nn+1)-t2msfc(nn))*coef
+      q2mobs = q2mobs + qsatw(td2msfc(nn)+(td2msfc(nn+1)-td2msfc(nn))*coef,pres0)
+      wind10mobs = wind10mobs + wind10msfc(nn)+(wind10msfc(nn+1)-wind10msfc(nn))*coef
     end if
 
 else

@@ -239,6 +239,14 @@
            k=0
            write(65) k
         end if
+        if(allocated(tend_in_u)) then
+           k=1         
+           write(65) k
+           write(65) tend_in_u, tend_in_v
+        else
+           k=0
+           write(65) k       
+        end if
         close(65)
         if(masterproc) then
            write(66) dt,dx,dy
@@ -320,6 +328,11 @@
         read(65) k
         if(k.eq.1) then
             read(65) dt_cu3D, dq_cu3D, du_cu3D, dv_cu3D, dcld_ls3D, dqn_ls3D, wd_cu, dwd_cu
+        end if
+        read(65) k
+        if(k.eq.1) then
+            allocate (tend_in_u(nx,ny,nzm),tend_in_v(nx,ny,nzm))
+            read(65) tend_in_u, tend_in_v
         end if
         close(65)
         read(66) dt,dx,dy

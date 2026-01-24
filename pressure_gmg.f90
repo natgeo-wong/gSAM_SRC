@@ -219,11 +219,11 @@ do j=1,ny_gl+1
 ! yy(j) = (j-ny_gl/2-1.)*dy
 end do
 ddx=1._8/(dx*dx)
-!if(doflag.or.nstep.le.3) then
-!  eps = 1.e-10
-!else
+if(doflag.or.nstep.le.3) then
+  eps = 1.e-10
+else
  eps = gmg_precision
-!end if
+end if
 if(.not.gmg_initialized) then   
   rad_reduc_factor = dble(earth_factor)
 !  if(masterproc) write(1,*) ny_gl,nzm,yy(:),zi8(:),pz(:),mu_discr,rho_discr,unit,rad_reduc_factor

@@ -67,7 +67,7 @@ subroutine readiopdata( error_code )
 
 !------------------------------Locals-----------------------------------
 !     
-   integer nlev, nlat, nlon, ntime, bdate, ierr, n
+   integer nlev, nlat, nlon, ntime, bdate(1), ierr, n
 
    ! dimensions
    integer, allocatable    :: tsec(:)
@@ -572,7 +572,7 @@ subroutine readiopdata( error_code )
    !bloss: save timeseries into SAM's snd/lsf/sfc/rad arrays
    do i = 1,ntime
       ! set times for snd, lsf, sfc
-      call calcdate(bdate,tsec(i),idummy,idummy2,daysnd(i))
+      call calcdate(bdate(1),tsec(i),idummy,idummy2,daysnd(i))
       daysfc(i) = daysnd(i)
       dayls(i) = daysnd(i)
 

@@ -7,6 +7,7 @@ use vars
 use params
 use terrain, only: k_terra, terra, terraw
 use stat_coars
+use micro_params, only: doprecipdiss
 
 implicit none
 
@@ -38,7 +39,7 @@ real lat_heat, wmax
 
 real wp(nzm), tmp_qp(nzm), irhoadz(nzm), iwmax(nzm), rhofac(nzm), prec_cfl
 integer nprec, iprec
-real  flagstat, coef, coefdt
+real  flagstat, coef, coefdt, coefdiss(nzm)
 
 !--------------------------------------------------------
 
@@ -55,6 +56,11 @@ do k = 1,nzm
     kb = max(1,k-1)
     wmax       = dz*adz(kb)/dtn   ! Velocity equivalent to a cfl of 1.0.
     iwmax(k)   = 1./wmax
+    if(doprecipdiss) then
+      coefdiss(k) = -ggr*coef/(rho(k)*cp) ! coefficient to compute dissipative heating due to falling precip - MK 2025
+    else
+      coefdiss(k) = 0.
+    end if
 end do
 
 ! 	Add sedimentation of precipitation field to the vert. vel.
@@ -192,8 +198,9 @@ do j=1,ny
             qp(i,j,k)=max(0.,qp(i,j,k)-(fz(kc)-fz(k))*irhoadz(k))
             qpfall(k)=qpfall(k)-(fz(kc)-fz(k))*irhoadz(k)*flagstat  ! For qp budget
             lat_heat = -(lfac(kc)*fz(kc)-lfac(k)*fz(k))*irhoadz(k)
-            t(i,j,k)=t(i,j,k)-lat_heat
+            t(i,j,k)=t(i,j,k)-lat_heat + coefdiss(k)*fz(k)
             tlat(k)=tlat(k)-lat_heat*wgt(j,k)            ! For energy budget
+            tpdiss(k)=tpdiss(k) + coefdiss(k)*fz(k)*wgt(j,k)            ! For energy budget
             precflux(k) = precflux(k) - fz(k)*flagstat*wgt(j,k)   ! For statistics
          end do
          prate = -coef * fz(k_terra(i,j)) * flagstat ! precip rate in mm/s
@@ -205,6 +212,10 @@ do j=1,ny
          end if
          prec_xy(i,j) = prec_xy(i,j) + prate*dtn ! For 2D output
          preca_xy(i,j) = preca_xy(i,j) + prate*dtn ! For 2D output
+         if(snow2Dout) then
+           precs_xy(i,j) = precs_xy(i,j) + prate*(1.-omega(i,j,k_terra(i,j)))*dtn ! For 2D output
+           precsa_xy(i,j) = precsa_xy(i,j) + prate*(1.-omega(i,j,k_terra(i,j)))*dtn ! For 2D output
+         end if
 
          if(collect_coars.and.flagstat.eq.1.) then
             misc(i,j,1:nzm) = misc(i,j,1:nzm) - fz(1:nzm)*coef

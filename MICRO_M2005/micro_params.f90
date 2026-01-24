@@ -42,7 +42,38 @@ module micro_params
 
    real, parameter :: rho_snow = 100., rho_water = 997., rho_cloud_ice = 500.
 
-!bloss(24Apr2013): Add outputs of microphysical process rates
+  !bloss(2025-03) start ==============
+  ! option to tune snow fallspeed relationship
+  !    v = a*D^b, with units of v (m/s), D (m)
+  ! NOTE v ~ (rho0/rho)^0.54*MIN(1.2, v), so large predicted fallspeeds will not be applied.
+  real :: snow_fall_a_fudge = 1. ! scaling factor
+  real :: snow_fall_a = 11.72 ! m/s
+  real :: snow_fall_b = 0.41 ! exponent
+  ! Suggested options: (with v for D=10, 100, 1000um)
+  ! M2005 default: snow_fall_a = 11.72, snow_fall_b = 0.41, snow_fall_fv = 0., v = 0.1, 0.27, 0.69
+  ! all data fit, Vasquez-Martin et al (2021, https://doi.org/10.5194/acp-21-7545-2021)
+  !   snow_fall_a = 1.63, snow_fall_b = 0.19, snow_fall_fv = 0., v = 0.18, 0.28, 0.44
+  
+  ! option to tune cloud ice fallspeed relationship
+  !    v = a*D^b, with units of v (m/s), D (m)
+  ! NOTE v ~ (rho0/rho)^0.35*MIN(1.2, v), so large predicted fallspeeds will not be applied.
+  real :: clice_fall_a_fudge = 1. ! scaling factor
+  real :: clice_fall_a = 700. ! m/s
+  real :: clice_fall_b = 0.865 ! exponent
+  ! Suggested options: (with v for D=10, 100, 1000um)
+  ! THOM default: clice_fall_a = 1847.5, clice_fall_b = 1.0, v = 0.02, 0.18, 1.85 m/s
+  ! M2005 default: clice_fall_a = 700., clice_fall_b = 1.0, v = 0.01, 0.07, 0.7 m/s
+  ! gSAM MK tune: clice_fall_a = 700., clice_fall_b = 0.865, v = 0.03, 0.24, 1.78 m/s
+  ! spherical ice fit, Vasquez-Martin et al (2021, https://doi.org/10.5194/acp-21-7545-2021)
+  !   clice_fall_a = 86617.76, clice_fall_b = 1.42, v = 0.01, 0.18, 4.76 m/s
+  
+  !  - cloud-ice-to-snow autoconversion lengthscale, units m
+  real :: clice_snow_Dauto = 250.e-6 ! gSAM default
+  ! real :: clice_snow_Dauto = 125.e-6 ! M2005 default
+  !bloss(2025-03) end ==============
+
+
+   !bloss(24Apr2013): Add outputs of microphysical process rates
 !   If icemicro==.true., this amount to an extra 68 outputs
 !   in the statistics file.  Only 11 for warm cloud microphysics.
    logical, public :: do_output_micro_process_rates = .false. 

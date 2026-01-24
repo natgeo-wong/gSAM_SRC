@@ -14,7 +14,7 @@ use rad, only: qrad
 implicit none
 
 integer i,j,k
-real dtabs, tabs1, tabs2, an, bn, ap, bp, om, ag, omp
+real dtabs, tabs1, tabs2, an, bn, ap, bp, om, omp
 real fac1,fac2  
 real fff,dfff,dqsat
 real lstarn,dlstarn,lstarp,dlstarp,rh_homo
@@ -31,7 +31,6 @@ ap = 1./(tprmax-tprmin)
 bp = tprmin * ap
 fac1 = fac_cond+(1+bp)*fac_fus
 fac2 = fac_fus*ap
-ag = 1./(tgrmax-tgrmin)	
 
 do k = 1, nzm
  do j = 1, ny
@@ -46,11 +45,11 @@ do k = 1, nzm
  ! if ice already exists - do as usual, that is no supersaturation over ice
  ! Marat 2023
 
-!    if(tabs(i,j,k).lt.235.and.qci(i,j,k).lt.1.e-8) then
-!     rh_homo = 2.583 - tabs(i,j,k)/207.8  ! from IFS
-!    else
+    if(tabs(i,j,k).lt.235.and.qci(i,j,k).lt.1.e-8) then
+     rh_homo = 2.583 - tabs(i,j,k)/207.8  ! from IFS
+    else
      rh_homo = 1.
-!    end if
+    end if
 
 ! Initail guess for temperature assuming no cloud water/ice:
 
@@ -63,21 +62,24 @@ do k = 1, nzm
     if(tabs1.ge.tbgmax) then
 
       tabs1=tabs(i,j,k)+fac_cond*qp(i,j,k)
-      qsatt(i,j,k) = qsatw(tabs1,pres(k))
+      qsatt(i,j,k) = qsatw(tabs1,pp(i,j,k))
+!!      qsatt(i,j,k) = qsatw(tabs1,pres(k))
 
 ! Ice cloud:
 
     elseif(tabs1.le.tbgmin) then
 
       tabs1=tabs(i,j,k)+fac_sub*qp(i,j,k)
-      qsatt(i,j,k) = qsati(tabs1,pres(k))*rh_homo
+      qsatt(i,j,k) = qsati(tabs1,pp(i,j,k))*rh_homo
+!!      qsatt(i,j,k) = qsati(tabs1,pres(k))*rh_homo
 
 ! Mixed-phase cloud:
 
     else
 
       om = an*tabs1-bn
-      qsatt(i,j,k) = om*qsatw(tabs1,pres(k))+(1.-om)*qsati(tabs1,pres(k))*rh_homo
+      qsatt(i,j,k) = om*qsatw(tabs1,pp(i,j,k))+(1.-om)*qsati(tabs1,pp(i,j,k))*rh_homo
+!!      qsatt(i,j,k) = om*qsatw(tabs1,pres(k))+(1.-om)*qsati(tabs1,pres(k))*rh_homo
 
     endif
 
@@ -94,20 +96,26 @@ do k = 1, nzm
            om=1.
            lstarn=fac_cond
            dlstarn=0.
-           qsatt(i,j,k)=qsatw(tabs1,pres(k))
-           dqsat=dtqsatw(tabs1,pres(k))
+           qsatt(i,j,k)=qsatw(tabs1,pp(i,j,k))
+           dqsat=dtqsatw(tabs1,pp(i,j,k))
+!!           qsatt(i,j,k)=qsatw(tabs1,pres(k))
+!!           dqsat=dtqsatw(tabs1,pres(k))
         else if(tabs1.le.tbgmin) then
            om=0.
            lstarn=fac_sub
            dlstarn=0.
-           qsatt(i,j,k)=qsati(tabs1,pres(k))*rh_homo
-           dqsat=dtqsati(tabs1,pres(k))*rh_homo
+           qsatt(i,j,k)=qsati(tabs1,pp(i,j,k))*rh_homo
+           dqsat=dtqsati(tabs1,pp(i,j,k))*rh_homo
+!!           qsatt(i,j,k)=qsati(tabs1,pres(k))*rh_homo
+!!           dqsat=dtqsati(tabs1,pres(k))*rh_homo
         else
            om=an*tabs1-bn
            lstarn=fac_cond+(1.-om)*fac_fus
            dlstarn=an*fac_fus
-           qsatt(i,j,k)=om*qsatw(tabs1,pres(k))+(1.-om)*qsati(tabs1,pres(k))
-           dqsat=om*dtqsatw(tabs1,pres(k))+(1.-om)*dtqsati(tabs1,pres(k))
+           qsatt(i,j,k)=om*qsatw(tabs1,pp(i,j,k))+(1.-om)*qsati(tabs1,pp(i,j,k))
+           dqsat=om*dtqsatw(tabs1,pp(i,j,k))+(1.-om)*dtqsati(tabs1,pp(i,j,k))
+!!           qsatt(i,j,k)=om*qsatw(tabs1,pres(k))+(1.-om)*qsati(tabs1,pres(k))
+!!           dqsat=om*dtqsatw(tabs1,pres(k))+(1.-om)*dtqsati(tabs1,pres(k))
         endif
         if(tabs1.ge.tprmax) then
            omp=1.
@@ -141,7 +149,7 @@ do k = 1, nzm
     if(q(i,j,k)-qn(i,j,k).lt.0.) then
       print*,'cloud.f90: q(i,j,k)-qn(i,j,k).lt.0.! rank,i,j,k,landmask,pres,gamaz,q,qn,qp,qsat, &
          t,dtabs,tabs2,tabs,sst,qrad,niter:',&
-           rank,i,j,k,landmask(i,j),pres(k),gamaz(k),q(i,j,k),qn(i,j,k),qp(i,j,k),qsatt(i,j,k),t(i,j,k),dtabs,tabs2,tabs(i,j,k),sst_xy(i,j),qrad(i,j,k),niter 
+           rank,i,j,k,landmask(i,j),pp(i,j,k),gamaz(k),q(i,j,k),qn(i,j,k),qp(i,j,k),qsatt(i,j,k),t(i,j,k),dtabs,tabs2,tabs(i,j,k),sst_xy(i,j),qrad(i,j,k),niter 
       call task_abort()
     end if
     qp(i,j,k) = max(0.,qp(i,j,k)) ! just in case

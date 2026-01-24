@@ -5,7 +5,9 @@ module microphysics
 
 use grid, only: nx,ny,nzm,nz, dimx1_s,dimx2_s,dimy1_s,dimy2_s ! subdomain grid information 
 use params, only: doprecip, docloud
+use radar, only: radar_reflectivity_3d
 use micro_params
+use mpi_stuff, only : masterproc
 implicit none
 
 !----------------------------------------------------------------------
@@ -83,6 +85,7 @@ equivalence (qp(dimx1_s,dimy1_s,1),micro_field(dimx1_s,dimy1_s,1,2))
 
 real qn(nx,ny,nzm)  ! cloud condensate (liquid + ice)
 real qsatt(nx,ny,nzm)  ! Local saturation vapor mixing ratio
+real ZdBZ(nx,ny,nzm)  ! Radar reflectivity, dBZ
 
 real qpsrc(nz)  ! source of precipitation microphysical processes
 real qpfall(nz) ! source of precipitating water due to fall out in a given level
@@ -112,7 +115,9 @@ subroutine micro_setparm()
    NAMELIST /MICRO_SAM1MOM/ qcw0, qci0, do_scale_dependence_of_autoconv,  &
                             doKKauto, doKKaccr, icefall_fudge, donomicro, doeiscld, &
                             dowarmcloud, Nc_land, Nc_ocn, docloudfall, sigmag, dovticeifs, &
-                            alphaelq, betaelq, auto_fudge  
+                            alphaelq, betaelq, auto_fudge, donograupel, &
+                            tbgmin, tbgmax, tprmin, tprmax, tgrmin, tgrmax, & 
+                            do_dependence_N0r_on_rainrate, doprecipdiss  
 
   !----------------------------------
   !  Read namelist for microphysics options from prm file:
@@ -140,6 +145,12 @@ subroutine micro_setparm()
     print*,'SAM1MOM namelist variables:'
     print*,'qcw0=',qcw0
     print*,'qci0=',qci0
+    print*,'tbgmin = ',tbgmin
+    print*,'tbgmax = ',tbgmax
+    print*,'tprmin = ',tprmin
+    print*,'tprmax = ',tprmax
+    print*,'tgrmin = ',tgrmin
+    print*,'tgrmax = ',tgrmax
     print*,'doKKauto = ',doKKauto
     if(doKKauto) then
      print*,'do_scale_dependence_of_autoconv = ',do_scale_dependence_of_autoconv
@@ -152,10 +163,12 @@ subroutine micro_setparm()
     if(.not.dowarmcloud) then
        print*,'icefall_fudge = ',icefall_fudge
     end if
+    print*,'donograupel=',donograupel
     print*,'docloudfall=',docloudfall
     if(docloudfall) print*,'sigmag=',sigmag
     print*,'doeiscld=',doeiscld
-    
+    print*,'do_dependence_N0r_on_rainrate',do_dependence_N0r_on_rainrate 
+    print*,'doprecipdiss',doprecipdiss 
     print*,'---------------------------------------'
   end if
 
@@ -178,9 +191,12 @@ subroutine micro_init()
   a_pr = 1./(tprmax-tprmin)
   a_gr = 1./(tgrmax-tgrmin)
 
+  if(donograupel) a_gr = 0.
+
   if(doprecip) call precip_init() 
 
   qsatt = 0.
+  ZdBZ = 0.
   if(nrestart.eq.0) then
 
      micro_field = 0.
@@ -235,7 +251,7 @@ subroutine micro_init()
   end if
   if(doprecip) then
       flag_micro3Dout(2) = 0 
-      total_micro_3Dout = total_micro_3Dout + 3
+      total_micro_3Dout = total_micro_3Dout + 4
   end if
   total_micro_3Dout = total_micro_3Dout + sum(flag_micro3Dout)
 
@@ -259,6 +275,7 @@ subroutine micro_set(tabs, t, qv, qcl, qci, qpl, qpi, qpg)
       a_bg = 1./(tbgmax-tbgmin)
       a_pr = 1./(tprmax-tprmin)
       a_gr = 1./(tgrmax-tgrmin)
+      if(donograupel) a_gr = 0.
       do k=1,nzm
        do j=1,ny
         do i=1,nx
@@ -331,6 +348,7 @@ subroutine micro_diagnose()
    use vars
    use params, only: LES_S
 
+
    real omn, omp, omg, omc, coef, cld_min
    integer i,j,k
 
@@ -380,6 +398,12 @@ subroutine micro_diagnose()
     end do
    end do
 
+   if(icycle.eq.1..and.mod(nstep,nsave2D).eq.0.and.nstep.ge.nsave2Dstart &
+                                   .and.nstep.le.nsave2Dend) then
+     call radar_reflectivity_3d(qpl, qpi-qpg, qpg, tabs, rho, nx, ny, nzm, ZdBZ, zdBZ_xy)
+
+   end if
+
    call t_stopf('micro_diagnos')
 
 end subroutine micro_diagnose
@@ -392,29 +416,48 @@ real function term_vel_qp(i,j,k,ind)
   
   use vars
   integer, intent(in) :: i,j,k,ind
-  real wmax, omp, omg, qrr, qss, qgg
+  real wmax, omp, omg, qrr, qss, qgg, rate, coef, vrain1
 
   term_vel_qp = 0.
   if(qp(i,j,k).gt.qp_threshold) then
     omp = max(0.,min(1.,(tabs(i,j,k)-tprmin)*a_pr))
     if(omp.eq.1.) then
-       term_vel_qp = min(9.,vrain*(rho(k)*qp(i,j,k))**crain)
+       if(do_dependence_N0r_on_rainrate) then
+         vrain1 = vrain/nzeror_factor(i,j,k)**crain
+         term_vel_qp = min(9.,vrain1*(rho(k)*qp(i,j,k))**crain)
+         rate = max(2.5,3600.*rho(k)*qp(i,j,k)*term_vel_qp)  !compute rain rate in mm/hour
+         nzeror_factor(i,j,k) = min(2.,sqrt(10./rate)) ! dependence of N0 on rain rate - MK 2025
+       else
+         term_vel_qp = min(9.,vrain*(rho(k)*qp(i,j,k))**crain)
+       end if
     elseif(omp.eq.0.) then
        omg = max(0.,min(1.,(tabs(i,j,k)-tgrmin)*a_gr))
        qgg=omg*qp(i,j,k)
        qss=qp(i,j,k)-qgg
        term_vel_qp = (omg*min(10.,vgrau*(rho(k)*qgg)**cgrau) &
                                  +(1.-omg)*min(2.,vsnow*(rho(k)*qss)**csnow))
+       nzeror_factor(i,j,k) = 1.
     else
        omg = max(0.,min(1.,(tabs(i,j,k)-tgrmin)*a_gr))
        qrr=omp*qp(i,j,k)
        qss=qp(i,j,k)-qrr
        qgg=omg*qss
        qss=qss-qgg
-       term_vel_qp = (omp*min(9.,vrain*(rho(k)*qrr)**crain) &
+       if(do_dependence_N0r_on_rainrate) then
+         vrain1 = vrain/nzeror_factor(i,j,k)**crain
+         term_vel_qp = (omp*min(9.,vrain1*(rho(k)*qrr)**crain) &
                      +(1.-omp)*(omg*min(10.,vgrau*(rho(k)*qgg)**cgrau) &
                           +(1.-omg)*min(2.,vsnow*(rho(k)*qss)**csnow)))
+         rate = max(2.5,3600.*rho(k)*qrr*term_vel_qp)  !compute rain rate in mm/hour
+         nzeror_factor(i,j,k) = min(2.,sqrt(10./rate)) ! dependence of N0 on rain rate - MK 2025
+       else
+         term_vel_qp = (omp*min(9.,vrain*(rho(k)*qrr)**crain) &
+                     +(1.-omp)*(omg*min(10.,vgrau*(rho(k)*qgg)**cgrau) &
+                          +(1.-omg)*min(2.,vsnow*(rho(k)*qss)**csnow)))
+       end if
     endif
+  else
+    nzeror_factor(i,j,k) = 1.
   end if  
 end function term_vel_qp
 
@@ -458,6 +501,7 @@ subroutine micro_precip_fall()
  do k = 1,nzm ! Initialize arrays which hold precipitation fluxes for stats.
     qpfall(k)=0.
     tlat(k) = 0.
+    tpdiss(k) = 0.
  end do
    
  if(.not.doprecip) return
@@ -538,15 +582,18 @@ subroutine micro_statistics()
     do i=1,nx
       www=wgt(j,k)*terra(i,j,k)
       omn = max(0.,min(1.,(tabs(i,j,k)-tbgmin)*a_bg))
-      qvsz(k)=qvsz(k)+omn*qsatw(tabs(i,j,k),pres(k))+(1.-omn)*qsati(tabs(i,j,k),pres(k))
+      qvsz(k)=qvsz(k)+omn*qsatw(tabs(i,j,k),pres(k))+(1.-omn)*qsati(tabs(i,j,k),pp(i,j,k))
+   !   qvsz(k)=qvsz(k)+omn*qsatw(tabs(i,j,k),pres(k))+(1.-omn)*qsati(tabs(i,j,k),pres(k))
       qcz(k)=qcz(k)+qcl(i,j,k)*www
       qiz(k)=qiz(k)+qci(i,j,k)*www
       qrz(k)=qrz(k)+qpl(i,j,k)*www
       omg = max(0.,min(1.,(tabs(i,j,k)-tgrmin)*a_gr))
       qsz(k)=qsz(k)+qpi(i,j,k)*(1.-omg)*www
       qgz(k)=qgz(k)+qpi(i,j,k)*omg*www
-      rel(k) = rel(k)+(q(i,j,k)-qn(i,j,k))/(omn*qsatw(tabs(i,j,k),pres(k))+ &
-                            (1.-omn)*qsati(tabs(i,j,k),pres(k)))*www
+      rel(k) = rel(k)+(q(i,j,k)-qn(i,j,k))/(omn*qsatw(tabs(i,j,k),pp(i,j,k))+ &
+                            (1.-omn)*qsati(tabs(i,j,k),pp(i,j,k)))*www
+ !     rel(k) = rel(k)+(q(i,j,k)-qn(i,j,k))/(omn*qsatw(tabs(i,j,k),pres(k))+ &
+ !                           (1.-omn)*qsati(tabs(i,j,k),pres(k)))*www
     end do
     end do
   end do
@@ -783,10 +830,11 @@ end subroutine micro_hbuf_init
 subroutine micro_write_fields3D(nfields1)
  
   use grid, only: nsubdomains,save3Dbin,nfiles3D
-  use vars, only: qv, qcl, qci, qpl, qpi, qpg
+  use vars, only: qv, qcl, qci, qpl, qpi, qpg, tabs, rho
   use mpi_stuff, only: dompi, rank
+  use radar, only: radar_reflectivity_3d
   integer, intent(inout) :: nfields1 ! used by writefields3D as a field counter  
-  real(4) tmp(nx,ny,nzm)
+  real(4) tmp(nx,ny,nzm), tmp1(nx,ny)
   character *80 long_name
   character *8 name
   character *10 units
@@ -862,6 +910,20 @@ subroutine micro_write_fields3D(nfields1)
     name='QG'
     long_name='Graupel Water'
     units='g/kg'
+    call compress3D(tmp,nx,ny,nzm,name,long_name,units, &
+                                 save3Dbin,dompi,rank,nsubdomains,nfiles3D,1)
+    nfields1=nfields1+1
+    call radar_reflectivity_3d(qpl, qpi-qpg, qpg, tabs, rho, nx, ny, nzm, ZdBZ, tmp1)
+    do k=1,nzm
+     do j=1,ny
+      do i=1,nx
+        tmp(i,j,k)=ZdBZ(i,j,k)
+      end do
+     end do
+    end do
+    name='ZdBZ'
+    long_name='Radar Reflectivity'
+    units='dBZ'
     call compress3D(tmp,nx,ny,nzm,name,long_name,units, &
                                  save3Dbin,dompi,rank,nsubdomains,nfiles3D,1)
   end if

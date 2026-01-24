@@ -9,6 +9,7 @@ implicit none
 
      dtp = 0.
      prec_xy(:,:) = 0.
+     precs_xy(:,:) = 0.
      taux_xy(:,:) = 0.
      tauy_xy(:,:) = 0.
      taux_top_xy(:,:) = 0.
@@ -38,6 +39,8 @@ implicit none
      tsfc_xy(:,:) = 0.
      qsfc_xy(:,:) = 0.
      w500_xy = 0.
+     phi500_xy = 0.
+     ZdBZ_xy = 0.
      vor200_xy(:,:) = 0.
      vor850_xy(:,:) = 0.
      omega200_xy = 0.
@@ -71,6 +74,7 @@ implicit none
      if(mod(nstep,nsave2D).eq.0) then
       dtpa = 0.
       preca_xy(:,:) = 0.
+      precsa_xy(:,:) = 0.
       lwnta_xy(:,:) = 0.
       swnta_xy(:,:) = 0.
       lwnsa_xy(:,:) = 0.
@@ -87,6 +91,7 @@ implicit none
      end if
      if(nstep.eq.0) then
        precac_xy = 0.
+       precsac_xy = 0.
        tr_ac_xy = 0.
        tr_acs_xy = 0.
        lwntac_xy = 0.

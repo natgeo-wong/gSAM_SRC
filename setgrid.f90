@@ -482,9 +482,13 @@ end do
   
 if(docoriolis) then
  if(dofplane) then
-   if(fcor.eq.-999.) fcor = 4*pi/86400.*sin(latitude0*deg2rad)
-   fcorz = 0.
-   if(docoriolisz) fcorz =  4*pi/86400.*cos(latitude0*deg2rad) 
+   if(fcor.eq.-999.) then
+     fcor = 4*pi/86400.*sin(latitude0*deg2rad)
+     fcorz = 0.
+     if(docoriolisz) fcorz =  4*pi/86400.*cos(latitude0*deg2rad) 
+   else
+     fcorz = sqrt((4*pi/86400.)**2-fcor**2)
+   endif
    fcory(:) = fcor
    fcorzy(:) = fcorz
    longitude(:,:) = longitude0

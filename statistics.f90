@@ -1245,6 +1245,9 @@ real, external :: qsatw,qsati
 	call hbuf_put('HLADV',tadv,factor_xy*86400./dtn)
 	call hbuf_put('HLDIFF',tdiff,factor_xy*86400./dtn)
 	call hbuf_put('HLLAT',tlat+tlatqi+tlatqc,factor_xy*86400./dtn)
+	call hbuf_put('HLDISS',tdiss,factor_xy*86400./dtn)
+	call hbuf_put('HLPDISS',tpdiss,factor_xy*86400./dtn)
+	call hbuf_put('HLBUOY',tbuoy,factor_xy*86400./dtn)
 	call hbuf_put('HLRAD',prof1,86400.)
 
 
